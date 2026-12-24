@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="108" fill="#0f172a"/>
+  <rect x="48" y="48" width="416" height="416" rx="68" fill="none" stroke="#38bdf8" stroke-width="18" stroke-opacity="0.35"/>
+  <!-- Floor plan walls -->
+  <path d="M128 128 H384 V384 H128 Z" fill="none" stroke="#e2e8f0" stroke-width="24" stroke-linejoin="round"/>
+  <path d="M128 248 H280 M280 128 V248" fill="none" stroke="#e2e8f0" stroke-width="18" stroke-linecap="round"/>
+  <!-- Door arc -->
+  <path d="M280 248 A60 60 0 0 1 340 308" fill="none" stroke="#38bdf8" stroke-width="10" stroke-dasharray="10 8"/>
+  <!-- Compass accent -->
+  <circle cx="256" cy="256" r="144" fill="none" stroke="#fbbf24" stroke-width="6" stroke-dasharray="16 14" stroke-opacity="0.75"/>
+  <polygon points="256,88 242,126 270,126" fill="#ef4444"/>
+  <circle cx="256" cy="256" r="14" fill="#fbbf24"/>
+</svg>

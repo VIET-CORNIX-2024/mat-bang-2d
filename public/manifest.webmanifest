@@ -1,0 +1,19 @@
+{
+  "name": "Vẽ Mặt Bằng 2D — Phong Thủy & Nội Thất",
+  "short_name": "Mặt Bằng 2D",
+  "description": "Ứng dụng vẽ mặt bằng 2D kéo thả, tích hợp La Kinh 24 sơn hướng và Cửu Cung Phi Tinh",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1120",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
