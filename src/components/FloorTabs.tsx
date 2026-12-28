@@ -11,8 +11,8 @@ export const FloorTabs: React.FC = () => {
   const deleteFloor = usePlanStore((s) => s.deleteFloor);
 
   return (
-    <div className="flex items-center justify-between h-9 px-3 bg-slate-900 border-t border-slate-800 shrink-0">
-      <div className="flex items-center gap-1 overflow-x-auto">
+    <div className="flex items-center justify-between h-8 px-2 bg-[#232931] border-t border-[#4e5868] shrink-0">
+      <div className="flex items-end gap-0 h-full overflow-x-auto pt-1">
         {project.floors.map((floor) => {
           const active = floor.id === project.activeFloorId;
           return (
@@ -23,10 +23,10 @@ export const FloorTabs: React.FC = () => {
                 const name = window.prompt('Đổi tên tầng:', floor.name);
                 if (name && name.trim()) renameFloor(floor.id, name.trim());
               }}
-              className={`px-3 py-1 rounded text-xs font-medium border transition shrink-0 ${
+              className={`h-full px-3 text-[11px] font-medium border border-b-0 transition shrink-0 flex items-center ${
                 active
-                  ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
-                  : 'border-transparent text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                  ? 'bg-[#38414e] border-[#5b6678] border-t-[#5fa8ff] border-t-2 text-white'
+                  : 'bg-[#2a313b] border-[#3d4654] text-[#b0b7c3] hover:bg-[#323a46] hover:text-[#e8eaed]'
               }`}
               title="Nhấn đúp để đổi tên tầng"
             >
@@ -37,7 +37,7 @@ export const FloorTabs: React.FC = () => {
 
         <button
           onClick={addFloor}
-          className="flex items-center gap-1 px-2 py-1 rounded text-xs text-slate-300 hover:bg-slate-800"
+          className="h-full flex items-center gap-1 px-2 text-[11px] text-[#cfd4dc] hover:bg-[#38414e] border-t border-r border-transparent hover:border-[#4e5868]"
           title="Thêm tầng mới"
         >
           <Plus size={13} />
@@ -46,10 +46,10 @@ export const FloorTabs: React.FC = () => {
 
         <button
           onClick={duplicateFloor}
-          className="p-1 rounded text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+          className="h-full px-2 flex items-center text-[#b0b7c3] hover:bg-[#38414e] hover:text-white"
           title="Nhân đôi tầng hiện tại"
         >
-          <Copy size={13} />
+          <Copy size={12} />
         </button>
 
         {project.floors.length > 1 && (
@@ -57,16 +57,16 @@ export const FloorTabs: React.FC = () => {
             onClick={() => {
               if (window.confirm('Xóa tầng đang chọn?')) deleteFloor(project.activeFloorId);
             }}
-            className="p-1 rounded text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+            className="h-full px-2 flex items-center text-[#b0b7c3] hover:bg-[#6b2a2a] hover:text-[#ffb4b4]"
             title="Xóa tầng hiện tại"
           >
-            <Trash2 size={13} />
+            <Trash2 size={12} />
           </button>
         )}
       </div>
 
-      <div className="text-[11px] text-slate-500 hidden sm:block">
-        Nhấn đúp tên tầng để đổi tên • Tự động lưu trình duyệt
+      <div className="text-[11px] text-[#8d96a5] hidden sm:block pr-1">
+        Nhấn đúp tên tầng để đổi tên | Tự động lưu trình duyệt
       </div>
     </div>
   );

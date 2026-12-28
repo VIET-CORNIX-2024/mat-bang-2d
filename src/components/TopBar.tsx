@@ -129,17 +129,17 @@ export const TopBar: React.FC<TopBarProps> = ({ canvasRef }) => {
   const units: Unit[] = ['mm', 'cm', 'm'];
 
   return (
-    <header className="relative flex items-center justify-between gap-2 h-12 px-2.5 lg:px-3 bg-slate-900 border-b border-slate-800 shrink-0 pt-safe z-30">
+    <header className="relative flex items-center justify-between gap-2 h-11 px-2 lg:px-2.5 bg-[#38414e] border-b border-[#1b2026] shadow-[inset_0_-1px_0_#4e5868] shrink-0 pt-safe z-30">
       {/* Left: Brand & Project name */}
       <div className="flex items-center gap-2 min-w-0">
-        <div className="flex items-center justify-center w-7 h-7 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-400 font-bold text-xs shrink-0">
+        <div className="flex items-center justify-center w-7 h-7 rounded-[2px] bg-[#c0392b] border border-[#e05b4d] text-white font-bold text-[11px] tracking-tight shrink-0">
           2D
         </div>
         <input
           type="text"
           value={project.name}
           onChange={(e) => setProjectName(e.target.value)}
-          className="bg-transparent hover:bg-slate-800/70 focus:bg-slate-800 border border-transparent focus:border-slate-600 rounded px-1.5 py-1 text-sm font-medium text-slate-100 outline-none w-28 sm:w-44 lg:w-48 truncate"
+          className="bg-transparent hover:bg-[#2f3640] focus:bg-[#222831] border border-transparent focus:border-[#5fa8ff] rounded-[2px] px-1.5 py-0.5 text-xs font-semibold text-[#f0f2f5] outline-none w-28 sm:w-44 lg:w-48 truncate"
           title="Tên bản vẽ"
         />
       </div>
@@ -147,35 +147,36 @@ export const TopBar: React.FC<TopBarProps> = ({ canvasRef }) => {
       {/* Center: Quick controls */}
       <div className="flex items-center gap-1.5">
         {/* Undo / Redo (always visible) */}
-        <div className="flex items-center bg-slate-950/60 border border-slate-800 rounded-md p-0.5">
+        <div className="flex items-center bg-[#2b313b] border border-[#4e5868] rounded-[2px]">
           <button
             onClick={undo}
             disabled={pastCount === 0}
-            className="p-1.5 rounded text-slate-300 hover:bg-slate-800 disabled:opacity-30"
+            className="p-1.5 text-[#dce1e8] hover:bg-[#495567] disabled:opacity-30"
             title="Hoàn tác (Ctrl+Z)"
           >
-            <Undo2 size={15} />
+            <Undo2 size={14} />
           </button>
+          <div className="w-px h-4 bg-[#4e5868]" />
           <button
             onClick={redo}
             disabled={futureCount === 0}
-            className="p-1.5 rounded text-slate-300 hover:bg-slate-800 disabled:opacity-30"
+            className="p-1.5 text-[#dce1e8] hover:bg-[#495567] disabled:opacity-30"
             title="Làm lại (Ctrl+Y)"
           >
-            <Redo2 size={15} />
+            <Redo2 size={14} />
           </button>
         </div>
 
         {/* Unit switcher (always visible) */}
-        <div className="flex items-center bg-slate-950/60 border border-slate-800 rounded-md p-0.5" title="Đơn vị đo">
+        <div className="flex items-center bg-[#2b313b] border border-[#4e5868] rounded-[2px]" title="Đơn vị đo">
           {units.map((u) => (
             <button
               key={u}
               onClick={() => setUnit(u)}
-              className={`px-1.5 lg:px-2 py-1 rounded text-[11px] lg:text-xs font-semibold transition ${
+              className={`px-2 py-1 text-[11px] font-semibold transition border-r last:border-r-0 border-[#3d4654] ${
                 project.unit === u
-                  ? 'bg-sky-500 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+                  ? 'bg-[#3d7bbf] text-white'
+                  : 'text-[#b0b7c3] hover:text-white hover:bg-[#495567]'
               }`}
             >
               {u}
@@ -184,109 +185,112 @@ export const TopBar: React.FC<TopBarProps> = ({ canvasRef }) => {
         </div>
 
         {/* Desktop-only expanded toggles */}
-        <div className="hidden lg:flex items-center gap-1.5">
+        <div className="hidden lg:flex items-center gap-1">
           <button
             onClick={toggleSnapToGrid}
-            className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-[2px] text-[11px] font-medium border transition ${
               snapToGrid
-                ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-                : 'border-slate-800 text-slate-400 hover:bg-slate-800'
+                ? 'bg-[#3d7bbf]/45 border-[#5fa8ff] text-white'
+                : 'bg-[#2f3640] border-[#4e5868] text-[#cfd4dc] hover:bg-[#495567]'
             }`}
             title="Bắt điểm theo lưới (Snap)"
           >
-            <Magnet size={14} />
+            <Magnet size={13} />
             <span className="hidden xl:inline">Snap</span>
           </button>
 
           <button
             onClick={toggleOrthoMode}
-            className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-[2px] text-[11px] font-medium border transition ${
               orthoMode
-                ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-                : 'border-slate-800 text-slate-400 hover:bg-slate-800'
+                ? 'bg-[#3d7bbf]/45 border-[#5fa8ff] text-white'
+                : 'bg-[#2f3640] border-[#4e5868] text-[#cfd4dc] hover:bg-[#495567]'
             }`}
             title="Khóa góc vuông 90° (Ortho)"
           >
-            <Grid3X3 size={14} />
+            <Grid3X3 size={13} />
             <span className="hidden xl:inline">Ortho</span>
           </button>
 
           <button
             onClick={toggleDimensions}
-            className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-[2px] text-[11px] font-medium border transition ${
               showDimensions
-                ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-                : 'border-slate-800 text-slate-400 hover:bg-slate-800'
+                ? 'bg-[#3d7bbf]/45 border-[#5fa8ff] text-white'
+                : 'bg-[#2f3640] border-[#4e5868] text-[#cfd4dc] hover:bg-[#495567]'
             }`}
             title="Hiện kích thước tường tự động"
           >
-            <Ruler size={14} />
+            <Ruler size={13} />
             <span className="hidden xl:inline">Kích thước</span>
           </button>
 
           <button
             onClick={toggleUnderlay}
-            className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-[2px] text-[11px] font-medium border transition ${
               showUnderlay
-                ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
-                : 'border-slate-800 text-slate-400 hover:bg-slate-800'
+                ? 'bg-[#4f5d95]/55 border-[#8a9be0] text-white'
+                : 'bg-[#2f3640] border-[#4e5868] text-[#cfd4dc] hover:bg-[#495567]'
             }`}
             title="Hiện mờ tầng dưới để gióng cột/cầu thang"
           >
-            <Layers size={14} />
+            <Layers size={13} />
             <span className="hidden xl:inline">Tầng dưới</span>
           </button>
 
+          <div className="w-px h-5 bg-[#555f6e] mx-0.5" />
+
           <button
             onClick={addCompass}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 transition"
+            className="flex items-center gap-1 px-2 py-1 rounded-[2px] text-[11px] font-semibold border border-[#c79a2e] bg-[#4a3e1f] hover:bg-[#5e4f28] text-[#fde08d] transition"
             title="Thêm La Kinh Phong Thủy 24 Sơn Hướng"
           >
-            <Compass size={14} />
+            <Compass size={13} />
             <span>+ La Kinh</span>
           </button>
 
           <button
             onClick={() => addFlyingStar(true)}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-purple-500/40 bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 transition"
+            className="flex items-center gap-1 px-2 py-1 rounded-[2px] text-[11px] font-semibold border border-[#8e63b8] bg-[#3f2c52] hover:bg-[#4f3866] text-[#e0c7ff] transition"
             title="Thêm lưới Cửu Cung Phi Tinh khớp theo nhà"
           >
-            <Grid2X2 size={14} />
+            <Grid2X2 size={13} />
             <span>+ Cửu Cung</span>
           </button>
 
-          <div className="hidden xl:flex items-center bg-slate-950/60 border border-slate-800 rounded-md p-0.5">
-            <button onClick={() => setCamera({ zoom: Math.max(0.12, camera.zoom / 1.2) })} className="p-1.5 rounded text-slate-300 hover:bg-slate-800" title="Thu nhỏ">
-              <ZoomOut size={14} />
+          <div className="hidden xl:flex items-center bg-[#2b313b] border border-[#4e5868] rounded-[2px]">
+            <button onClick={() => setCamera({ zoom: Math.max(0.12, camera.zoom / 1.2) })} className="p-1.5 text-[#dce1e8] hover:bg-[#495567]" title="Thu nhỏ">
+              <ZoomOut size={13} />
             </button>
-            <button onClick={() => setCamera({ zoom: Math.min(4, camera.zoom * 1.2) })} className="p-1.5 rounded text-slate-300 hover:bg-slate-800" title="Phóng to">
-              <ZoomIn size={14} />
+            <div className="w-px h-4 bg-[#4e5868]" />
+            <button onClick={() => setCamera({ zoom: Math.min(4, camera.zoom * 1.2) })} className="p-1.5 text-[#dce1e8] hover:bg-[#495567]" title="Phóng to">
+              <ZoomIn size={13} />
             </button>
           </div>
         </div>
       </div>
 
       {/* Right: Desktop actions / Mobile Menu */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        <div className="hidden lg:flex items-center gap-1.5">
-          <button onClick={() => bgInputRef.current?.click()} className="p-1.5 rounded-md border border-slate-800 text-slate-300 hover:bg-slate-800" title="Chèn ảnh mặt bằng làm nền">
-            <ImagePlus size={15} />
+      <div className="flex items-center gap-1 shrink-0">
+        <div className="hidden lg:flex items-center gap-1">
+          <button onClick={() => bgInputRef.current?.click()} className="p-1.5 rounded-[2px] bg-[#2f3640] border border-[#4e5868] text-[#dce1e8] hover:bg-[#495567]" title="Chèn ảnh mặt bằng làm nền">
+            <ImagePlus size={14} />
           </button>
-          <button onClick={() => { if (window.confirm('Tạo bản vẽ trống mới?')) resetBlank(); }} className="p-1.5 rounded-md border border-slate-800 text-slate-300 hover:bg-slate-800" title="Bản vẽ trống mới">
-            <FilePlus2 size={15} />
+          <button onClick={() => { if (window.confirm('Tạo bản vẽ trống mới?')) resetBlank(); }} className="p-1.5 rounded-[2px] bg-[#2f3640] border border-[#4e5868] text-[#dce1e8] hover:bg-[#495567]" title="Bản vẽ trống mới">
+            <FilePlus2 size={14} />
           </button>
-          <button onClick={() => { if (window.confirm('Khôi phục nhà mẫu 5m × 12m?')) resetSample(); }} className="p-1.5 rounded-md border border-slate-800 text-slate-300 hover:bg-slate-800" title="Mở nhà mẫu 5m × 12m">
-            <RotateCcw size={15} />
+          <button onClick={() => { if (window.confirm('Khôi phục nhà mẫu 5m × 12m?')) resetSample(); }} className="p-1.5 rounded-[2px] bg-[#2f3640] border border-[#4e5868] text-[#dce1e8] hover:bg-[#495567]" title="Mở nhà mẫu 5m × 12m">
+            <RotateCcw size={14} />
           </button>
-          <button onClick={() => fileInputRef.current?.click()} className="p-1.5 rounded-md border border-slate-800 text-slate-300 hover:bg-slate-800" title="Mở file JSON">
-            <FolderOpen size={15} />
+          <button onClick={() => fileInputRef.current?.click()} className="p-1.5 rounded-[2px] bg-[#2f3640] border border-[#4e5868] text-[#dce1e8] hover:bg-[#495567]" title="Mở file JSON">
+            <FolderOpen size={14} />
           </button>
-          <button onClick={handleSaveJson} className="flex items-center gap-1 px-2 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium" title="Lưu file JSON">
-            <Save size={14} />
+          <button onClick={handleSaveJson} className="flex items-center gap-1 px-2 py-1 rounded-[2px] bg-[#2f3640] border border-[#4e5868] hover:bg-[#495567] text-[#e8eaed] text-[11px] font-medium" title="Lưu file JSON">
+            <Save size={13} />
             <span className="hidden xl:inline">Lưu JSON</span>
           </button>
-          <button onClick={handleExportPng} className="flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold" title="Xuất ảnh PNG">
-            <Download size={14} />
+          <button onClick={handleExportPng} className="flex items-center gap-1 px-2.5 py-1 rounded-[2px] bg-[#3d7bbf] border border-[#6ca8eb] hover:bg-[#4b8bd1] text-white text-[11px] font-semibold" title="Xuất ảnh PNG">
+            <Download size={13} />
             <span>PNG</span>
           </button>
         </div>
@@ -294,83 +298,83 @@ export const TopBar: React.FC<TopBarProps> = ({ canvasRef }) => {
         {/* Mobile menu button */}
         <button
           onClick={() => setMenuOpen((v) => !v)}
-          className="lg:hidden p-1.5 rounded-md bg-slate-800 border border-slate-700 text-slate-200"
+          className="lg:hidden p-1.5 rounded-[2px] bg-[#2f3640] border border-[#4e5868] text-[#e8eaed]"
           title="Tùy chọn khác"
         >
-          {menuOpen ? <X size={18} /> : <MoreHorizontal size={18} />}
+          {menuOpen ? <X size={16} /> : <MoreHorizontal size={16} />}
         </button>
       </div>
 
       {/* Mobile Dropdown Menu */}
       {menuOpen && (
         <>
-          <div className="lg:hidden fixed inset-0 z-40 bg-black/40" onClick={() => setMenuOpen(false)} />
-          <div className="lg:hidden absolute right-2 top-13 z-50 w-64 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-2 space-y-1.5">
-            <div className="grid grid-cols-2 gap-1.5 pb-2 border-b border-slate-800">
+          <div className="lg:hidden fixed inset-0 z-40 bg-black/45" onClick={() => setMenuOpen(false)} />
+          <div className="lg:hidden absolute right-2 top-12 z-50 w-64 rounded-[2px] bg-[#2f3640] border border-[#555f6e] shadow-2xl p-2 space-y-1.5">
+            <div className="grid grid-cols-2 gap-1 pb-2 border-b border-[#4e5868]">
               <button
                 onClick={toggleSnapToGrid}
-                className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium border ${
-                  snapToGrid ? 'bg-sky-500/20 border-sky-500/50 text-sky-300' : 'border-slate-700 text-slate-300'
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-[2px] text-xs font-medium border ${
+                  snapToGrid ? 'bg-[#3d7bbf]/45 border-[#5fa8ff] text-white' : 'bg-[#252b34] border-[#4e5868] text-[#cfd4dc]'
                 }`}
               >
-                <Magnet size={14} /> Snap
+                <Magnet size={13} /> Snap
               </button>
               <button
                 onClick={toggleOrthoMode}
-                className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium border ${
-                  orthoMode ? 'bg-sky-500/20 border-sky-500/50 text-sky-300' : 'border-slate-700 text-slate-300'
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-[2px] text-xs font-medium border ${
+                  orthoMode ? 'bg-[#3d7bbf]/45 border-[#5fa8ff] text-white' : 'bg-[#252b34] border-[#4e5868] text-[#cfd4dc]'
                 }`}
               >
-                <Grid3X3 size={14} /> Ortho 90°
+                <Grid3X3 size={13} /> Ortho 90°
               </button>
               <button
                 onClick={toggleDimensions}
-                className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium border ${
-                  showDimensions ? 'bg-sky-500/20 border-sky-500/50 text-sky-300' : 'border-slate-700 text-slate-300'
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-[2px] text-xs font-medium border ${
+                  showDimensions ? 'bg-[#3d7bbf]/45 border-[#5fa8ff] text-white' : 'bg-[#252b34] border-[#4e5868] text-[#cfd4dc]'
                 }`}
               >
-                <Ruler size={14} /> Kích thước
+                <Ruler size={13} /> Kích thước
               </button>
               <button
                 onClick={toggleUnderlay}
-                className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium border ${
-                  showUnderlay ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-300' : 'border-slate-700 text-slate-300'
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-[2px] text-xs font-medium border ${
+                  showUnderlay ? 'bg-[#4f5d95]/55 border-[#8a9be0] text-white' : 'bg-[#252b34] border-[#4e5868] text-[#cfd4dc]'
                 }`}
               >
-                <Layers size={14} /> Tầng dưới
+                <Layers size={13} /> Tầng dưới
               </button>
             </div>
 
-            <button onClick={handleExportPng} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg bg-sky-500 text-slate-950 text-xs font-semibold">
-              <Download size={15} /> Xuất ảnh PNG
+            <button onClick={handleExportPng} className="w-full flex items-center gap-2 px-3 py-2 rounded-[2px] bg-[#3d7bbf] border border-[#6ca8eb] text-white text-xs font-semibold">
+              <Download size={14} /> Xuất ảnh PNG
             </button>
-            <button onClick={handleSaveJson} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200 text-xs font-medium">
-              <Save size={15} /> Lưu file JSON dự án
+            <button onClick={handleSaveJson} className="w-full flex items-center gap-2 px-3 py-2 rounded-[2px] hover:bg-[#495567] text-[#e8eaed] text-xs font-medium">
+              <Save size={14} /> Lưu file JSON dự án
             </button>
-            <button onClick={() => fileInputRef.current?.click()} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200 text-xs font-medium">
-              <FolderOpen size={15} /> Mở file JSON
+            <button onClick={() => fileInputRef.current?.click()} className="w-full flex items-center gap-2 px-3 py-2 rounded-[2px] hover:bg-[#495567] text-[#e8eaed] text-xs font-medium">
+              <FolderOpen size={14} /> Mở file JSON
             </button>
-            <button onClick={() => bgInputRef.current?.click()} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200 text-xs font-medium">
-              <ImagePlus size={15} /> Chèn ảnh nền đồ nét
+            <button onClick={() => bgInputRef.current?.click()} className="w-full flex items-center gap-2 px-3 py-2 rounded-[2px] hover:bg-[#495567] text-[#e8eaed] text-xs font-medium">
+              <ImagePlus size={14} /> Chèn ảnh nền đồ nét
             </button>
-            <div className="pt-1 border-t border-slate-800 flex gap-1.5">
+            <div className="pt-1 border-t border-[#4e5868] flex gap-1.5">
               <button
                 onClick={() => {
                   setMenuOpen(false);
                   if (window.confirm('Tạo bản vẽ trống mới?')) resetBlank();
                 }}
-                className="flex-1 flex items-center justify-center gap-1 py-2 rounded-lg bg-slate-800 text-slate-200 text-xs"
+                className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-[2px] bg-[#38414e] border border-[#4e5868] text-[#e8eaed] text-xs"
               >
-                <FilePlus2 size={14} /> Mới
+                <FilePlus2 size={13} /> Mới
               </button>
               <button
                 onClick={() => {
                   setMenuOpen(false);
                   if (window.confirm('Khôi phục nhà mẫu 5m × 12m?')) resetSample();
                 }}
-                className="flex-1 flex items-center justify-center gap-1 py-2 rounded-lg bg-slate-800 text-slate-200 text-xs"
+                className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-[2px] bg-[#38414e] border border-[#4e5868] text-[#e8eaed] text-xs"
               >
-                <RotateCcw size={14} /> Mẫu
+                <RotateCcw size={13} /> Mẫu
               </button>
             </div>
           </div>

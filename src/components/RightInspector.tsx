@@ -1,35 +1,106 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  BoxSelect,
+  Check,
   Compass,
   Copy,
+  Download,
+  Focus,
   FlipHorizontal,
   FlipVertical,
   Grid2X2,
   Group,
+  LayoutTemplate,
   Lock,
   Maximize2,
+  Monitor,
+  Moon,
+  Plus,
   RotateCw,
+  Scan,
+  Shapes,
+  Shrink,
+  Sun,
   Trash2,
   Ungroup,
   Unlock,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
-import { usePlanStore } from '../store/usePlanStore';
+import { PlanRenderStyle, ThemeMode, usePlanStore } from '../store/usePlanStore';
 import { dist, formatLength, fromCm, toCm } from '../utils/units';
 import { getBearingInfo, normalizeAngle } from '../data/fengshui';
 import { calculateFlyingStars } from '../data/flyingStars';
-import { OpeningType } from '../types';
+import { computeAngleDeg, getAreaZoneBBox } from '../utils/geometry';
+import { OpeningType, SectionItem, WallFillStyle } from '../types';
+import { renderScene } from '../canvas/renderScene';
 import { SmartNumberInput } from './SmartNumberInput';
+import { AlignPathfinderPanel } from './AlignPathfinderPanel';
+import { FillPanel } from './FillPanel';
+
+const WallStyleIcon: React.FC<{ styleId: WallFillStyle }> = ({ styleId }) => {
+  if (styleId === 'solid') {
+  return (
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <rect x="2" y="2" width="12" height="12" rx="2" fill="currentColor" stroke="currentColor" strokeWidth="1.2" />
+      </svg>
+    );
+  }
+  if (styleId === 'none') {
+  return (
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" strokeWidth="1.3" />
+      </svg>
+    );
+  }
+  if (styleId === 'cross') {
+  return (
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <defs>
+          <clipPath id="wc-cross">
+            <rect x="2" y="2" width="12" height="12" rx="2" />
+          </clipPath>
+        </defs>
+        <g clipPath="url(#wc-cross)" stroke="currentColor" strokeWidth="1.1">
+          <path d="M0 6L6 0M0 11L11 0M0 16L16 0M5 16L16 5M10 16L16 10" />
+          <path d="M10 0L16 6M5 0L16 11M0 0L16 16M0 5L11 16M0 10L6 16" />
+        </g>
+        <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" strokeWidth="1.3" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <defs>
+        <clipPath id="wc-hatch">
+          <rect x="2" y="2" width="12" height="12" rx="2" />
+        </clipPath>
+      </defs>
+      <g clipPath="url(#wc-hatch)" stroke="currentColor" strokeWidth="1.2">
+        <path d="M0 6L6 0M0 11L11 0M0 16L16 0M5 16L16 5M10 16L16 10" />
+      </g>
+      <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" strokeWidth="1.3" />
+    </svg>
+  );
+};
+
+const WALL_STYLE_OPTIONS: { id: WallFillStyle; label: string }[] = [
+  { id: 'hatch', label: 'Sọc chéo' },
+  { id: 'solid', label: 'Tô đặc' },
+  { id: 'cross', label: 'Đan chéo' },
+  { id: 'none', label: 'Rỗng' },
+];
 
 interface RightInspectorProps {
   drawer?: boolean;
+  canvasRef?: React.RefObject<HTMLCanvasElement | null>;
 }
 
-export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }) => {
+export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, canvasRef }) => {
   const project = usePlanStore((s) => s.project);
   const selection = usePlanStore((s) => s.selection);
-  const gridSize = usePlanStore((s) => s.gridSize);
-
-  const setGridSize = usePlanStore((s) => s.setGridSize);
+  const camera = usePlanStore((s) => s.camera);
+  const setCamera = usePlanStore((s) => s.setCamera);
   const updateWall = usePlanStore((s) => s.updateWall);
   const deleteWall = usePlanStore((s) => s.deleteWall);
   const updateOpening = usePlanStore((s) => s.updateOpening);
@@ -40,15 +111,40 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
   const updateLabel = usePlanStore((s) => s.updateLabel);
   const deleteLabel = usePlanStore((s) => s.deleteLabel);
   const deleteMeasure = usePlanStore((s) => s.deleteMeasure);
-  const addCompass = usePlanStore((s) => s.addCompass);
+  const updateAngleMeasure = usePlanStore((s) => s.updateAngleMeasure);
+  const deleteAngleMeasure = usePlanStore((s) => s.deleteAngleMeasure);
+  const updateAreaZone = usePlanStore((s) => s.updateAreaZone);
+  const setAreaZoneDimensions = usePlanStore((s) => s.setAreaZoneDimensions);
+  const setAreaEdgeLength = usePlanStore((s) => s.setAreaEdgeLength);
+  const convertEllipseToPolygon = usePlanStore((s) => s.convertEllipseToPolygon);
+  const addAreaVertex = usePlanStore((s) => s.addAreaVertex);
+  const removeSelectedAreaVertices = usePlanStore((s) => s.removeSelectedAreaVertices);
+  const deleteAreaZone = usePlanStore((s) => s.deleteAreaZone);
+  const updateSection = usePlanStore((s) => s.updateSection);
+  const deleteSection = usePlanStore((s) => s.deleteSection);
+  const resizeSectionToFit = usePlanStore((s) => s.resizeSectionToFit);
+  const themeMode = usePlanStore((s) => s.themeMode);
+  const setThemeMode = usePlanStore((s) => s.setThemeMode);
+  const renderStyle = usePlanStore((s) => s.renderStyle);
+  const setRenderStyle = usePlanStore((s) => s.setRenderStyle);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
+  const styleMenuRef = useRef<HTMLDivElement | null>(null);
+  const showDimensions = usePlanStore((s) => s.showDimensions);
+  const gridSize = usePlanStore((s) => s.gridSize);
+  const setAreaEditMode = usePlanStore((s) => s.setAreaEditMode);
+  const selectedAreaVertices = usePlanStore((s) => s.selectedAreaVertices);
+  const [showAreaEdges, setShowAreaEdges] = useState(false);
   const updateCompass = usePlanStore((s) => s.updateCompass);
   const deleteCompass = usePlanStore((s) => s.deleteCompass);
-  const addFlyingStar = usePlanStore((s) => s.addFlyingStar);
   const updateFlyingStar = usePlanStore((s) => s.updateFlyingStar);
   const fitFlyingStarToHouse = usePlanStore((s) => s.fitFlyingStarToHouse);
   const deleteFlyingStar = usePlanStore((s) => s.deleteFlyingStar);
   const groupSelected = usePlanStore((s) => s.groupSelected);
   const ungroupSelected = usePlanStore((s) => s.ungroupSelected);
+  const updateSelectedWallsStyle = usePlanStore((s) => s.updateSelectedWallsStyle);
+  const updateAllWallsStyle = usePlanStore((s) => s.updateAllWallsStyle);
   const duplicateSelected = usePlanStore((s) => s.duplicateSelected);
   const deleteSelected = usePlanStore((s) => s.deleteSelected);
   const setBackground = usePlanStore((s) => s.setBackground);
@@ -63,6 +159,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
   const selectedFurniture = single?.kind === 'furniture' ? floor.furniture.find((f) => f.id === single.id) : null;
   const selectedLabel = single?.kind === 'label' ? floor.labels.find((l) => l.id === single.id) : null;
   const selectedMeasure = single?.kind === 'measure' ? floor.measures.find((m) => m.id === single.id) : null;
+  const selectedAngle = single?.kind === 'angleMeasure' ? (floor.angleMeasures || []).find((a) => a.id === single.id) : null;
+  const selectedArea = single?.kind === 'area' ? (floor.areas || []).find((ar) => ar.id === single.id) : null;
+  const selectedSection = single?.kind === 'section' ? (floor.sections || []).find((sec) => sec.id === single.id) : null;
   const selectedCompass = single?.kind === 'compass' ? floor.compasses.find((c) => c.id === single.id) : null;
   const selectedFS = single?.kind === 'flyingStar' ? floor.flyingStars.find((fs) => fs.id === single.id) : null;
 
@@ -71,6 +170,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
     if (sel.kind === 'furniture') return Boolean(floor.furniture.find((x) => x.id === sel.id)?.groupId);
     if (sel.kind === 'label') return Boolean(floor.labels.find((x) => x.id === sel.id)?.groupId);
     if (sel.kind === 'measure') return Boolean(floor.measures.find((x) => x.id === sel.id)?.groupId);
+    if (sel.kind === 'angleMeasure') return Boolean((floor.angleMeasures || []).find((x) => x.id === sel.id)?.groupId);
+    if (sel.kind === 'area') return Boolean((floor.areas || []).find((x) => x.id === sel.id)?.groupId);
     if (sel.kind === 'compass') return Boolean(floor.compasses.find((x) => x.id === sel.id)?.groupId);
     if (sel.kind === 'flyingStar') return Boolean(floor.flyingStars.find((x) => x.id === sel.id)?.groupId);
     return false;
@@ -93,105 +194,404 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
     );
   };
 
-  return (
-    <aside className={`${drawer ? 'w-full' : 'w-72 border-l border-slate-800'} shrink-0 bg-slate-900 flex flex-col h-full overflow-y-auto p-3 space-y-4`}>
-      <div>
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-          Thuộc tính
-        </div>
+  useEffect(() => {
+    if (!themeMenuOpen && !styleMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setThemeMenuOpen(false);
+      }
+      if (styleMenuRef.current && !styleMenuRef.current.contains(e.target as Node)) {
+        setStyleMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [themeMenuOpen, styleMenuOpen]);
 
-        {/* Multi-selection panel with Group / Ungroup */}
-        {selection.length > 1 && (
-          <div className="space-y-2.5 bg-sky-950/30 border border-sky-500/40 rounded-lg p-2.5">
-            <div className="text-xs font-semibold text-sky-300">
-              Đang chọn {selection.length} đối tượng
+  const handleExportSectionPng = (sec: SectionItem) => {
+    const maxDim = 2800;
+    const baseScale = 3;
+    const scale = Math.min(baseScale, maxDim / Math.max(sec.width, sec.height, 1));
+    const outW = Math.max(100, Math.round(sec.width * scale));
+    const outH = Math.max(100, Math.round(sec.height * scale));
+    const off = document.createElement('canvas');
+    off.width = outW;
+    off.height = outH;
+    const ctx = off.getContext('2d');
+    if (!ctx) return;
+    renderScene(ctx, {
+      width: outW,
+      height: outH,
+      dpr: 1,
+      camera: { x: sec.x + sec.width / 2, y: sec.y + sec.height / 2, zoom: scale },
+      unit,
+      floor,
+      selection: [],
+      showDimensions,
+      gridSize,
+      hideSections: true,
+    });
+    const url = off.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${sec.name.replace(/[^a-zA-Z0-9À-ỹ_-]+/g, '_') || 'vung-chon'}.png`;
+    a.click();
+  };
+
+  const handleZoomToSection = (sec: SectionItem) => {
+    const canvas = canvasRef?.current;
+    const viewW = canvas ? canvas.clientWidth : 900;
+    const viewH = canvas ? canvas.clientHeight : 600;
+    const pad = 1.18;
+    const zoom = Math.max(0.15, Math.min(4, Math.min(viewW / (sec.width * pad), viewH / (sec.height * pad))));
+    setCamera({ x: sec.x + sec.width / 2, y: sec.y + sec.height / 2, zoom });
+  };
+
+  return (
+    <aside className={`${drawer ? 'w-full' : 'w-full border-l border-[#3f3f3f]'} shrink-0 bg-[#2c2c2c] flex flex-col h-full overflow-y-auto`}>
+      {!drawer && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-[#3f3f3f] shrink-0">
+          <div className="flex items-center gap-0.5 bg-[#242424] rounded-lg p-0.5 border border-[#3a3a3a]">
+            <button
+              onClick={() => setCamera({ zoom: Math.max(0.12, camera.zoom / 1.2) })}
+              className="p-1 rounded-md text-[#a8a8a8] hover:text-white hover:bg-[#383838]"
+              title="Thu nhỏ"
+            >
+              <ZoomOut size={13} />
+            </button>
+            <button
+              onClick={() => setCamera({ zoom: 0.62, x: 250, y: 600 })}
+              className="px-1.5 py-0.5 text-[11.5px] font-mono text-[#d4d4d4] hover:text-white"
+              title="Về trung tâm"
+            >
+              {Math.round(camera.zoom * 100)}%
+            </button>
+            <button
+              onClick={() => setCamera({ zoom: Math.min(4, camera.zoom * 1.2) })}
+              className="p-1 rounded-md text-[#a8a8a8] hover:text-white hover:bg-[#383838]"
+              title="Phóng to"
+            >
+              <ZoomIn size={13} />
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {/* Drawing Render Style Dropdown (AutoCAD vs Realistic 2D) */}
+            <div ref={styleMenuRef} className="relative">
+              <button
+                onClick={() => {
+                  setStyleMenuOpen((v) => !v);
+                  setThemeMenuOpen(false);
+                }}
+                className={`flex items-center justify-center w-8 h-7 rounded-lg border transition ${
+                  renderStyle === 'realistic'
+                    ? 'bg-[#e8e8e8] border-[#e8e8e8] text-[#181818]'
+                    : 'bg-[#383838] hover:bg-[#464646] border-[#4a4a4a] text-[#e8eaed]'
+                }`}
+                title="Phong cách hiển thị bản vẽ (AutoCAD / Thực tế 2D)"
+              >
+                <LayoutTemplate size={14} />
+              </button>
+
+              {styleMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-[#242424] border border-[#444444] p-1 shadow-2xl z-50">
+                  {(
+                    [
+                      { id: 'autocad', label: 'AutoCAD 2D', desc: 'Kỹ thuật, nét mảnh' },
+                      { id: 'realistic', label: 'Thực tế 2D', desc: 'Màu gỗ, đá, bóng đổ' },
+                    ] as { id: PlanRenderStyle; label: string; desc: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      onClick={() => {
+                        setRenderStyle(opt.id);
+                        setStyleMenuOpen(false);
+                      }}
+                      className="w-full flex items-start gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-[#383838] transition"
+                    >
+                      <span className="w-3.5 h-4 flex items-center justify-center shrink-0 mt-0.5 text-[#e8eaed]">
+                        {renderStyle === opt.id ? <Check size={13} strokeWidth={2.5} /> : null}
+                      </span>
+                      <span className="flex flex-col min-w-0">
+                        <span className="text-[12.5px] font-medium text-[#e8eaed] leading-tight">
+                          {opt.label}
+                        </span>
+                        <span className="text-[10.5px] text-[#9a9a9a] leading-tight mt-0.5">
+                          {opt.desc}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
+
+            <div ref={themeMenuRef} className="relative">
               <button
-                onClick={groupSelected}
-                className="flex items-center justify-center gap-1 py-1.5 rounded bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/40 text-xs font-medium text-indigo-200"
-                title="Nhóm các đối tượng đã chọn (Ctrl+G)"
+                onClick={() => {
+                  setThemeMenuOpen((v) => !v);
+                  setStyleMenuOpen(false);
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#383838] hover:bg-[#464646] border border-[#4a4a4a] text-[#e8eaed] text-[12px] font-medium transition"
+                title="Đổi giao diện (Light / Dark / System)"
               >
-                <Group size={13} /> Nhóm (G)
+                {themeMode === 'light' ? (
+                  <Sun size={13} />
+                ) : themeMode === 'dark' ? (
+                  <Moon size={13} />
+                ) : (
+                  <Monitor size={13} />
+                )}
+                <span>{themeMode === 'light' ? 'Light' : themeMode === 'dark' ? 'Dark' : 'System'}</span>
               </button>
-              <button
-                onClick={ungroupSelected}
-                disabled={!hasGroupInSelection}
-                className="flex items-center justify-center gap-1 py-1.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-xs font-medium text-slate-200"
-                title="Bỏ nhóm (Ctrl+Shift+G)"
-              >
-                <Ungroup size={13} /> Bỏ nhóm
-              </button>
-              <button
-                onClick={duplicateSelected}
-                className="flex items-center justify-center gap-1 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-100"
-                title="Nhân đôi nhóm (Ctrl+D)"
-              >
-                <Copy size={13} /> Nhân đôi
-              </button>
-              <button
-                onClick={deleteSelected}
-                className="flex items-center justify-center gap-1 py-1.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-xs font-medium text-rose-300"
-                title="Xóa nhóm (Del)"
-              >
-                <Trash2 size={13} /> Xóa
-              </button>
+
+              {themeMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-40 rounded-xl bg-[#242424] border border-[#444444] p-1 shadow-2xl z-50">
+                  {(
+                    [
+                      { id: 'light', label: 'Light' },
+                      { id: 'dark', label: 'Dark' },
+                      { id: 'system', label: 'System theme' },
+                    ] as { id: ThemeMode; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      onClick={() => {
+                        setThemeMode(opt.id);
+                        setThemeMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12.5px] text-[#e8eaed] hover:bg-[#383838] transition text-left"
+                    >
+                      <span className="w-3.5 flex items-center justify-center shrink-0">
+                        {themeMode === opt.id ? <Check size={13} strokeWidth={2.5} /> : null}
+                      </span>
+                      <span>{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
+          </div>
+        </div>
+      )}
+
+      <div className="px-3 pb-3">
+      {/* Separate always-visible Align, Pathfinder & Fill sections fixed on top */}
+      <AlignPathfinderPanel />
+      <FillPanel />
+
+      <div className="pt-3">
+        {selection.length > 0 && (
+          <div className="text-[13px] font-semibold text-[#f0f0f0] mb-2">
+            Thuộc tính
           </div>
         )}
 
-        {/* Single Wall */}
-        {selectedWall && (
-          <div className="space-y-2.5 bg-slate-950/60 border border-slate-800 rounded-lg p-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-sky-300">Tường</span>
-              <div className="flex items-center gap-1">
-                <button onClick={duplicateSelected} className="p-1 rounded text-slate-300 hover:bg-slate-800" title="Nhân đôi (Ctrl+D)">
-                  <Copy size={13} />
+        {/* Multi-selection panel with bulk wall thickness, style & Group */}
+        {selection.length > 1 && (() => {
+          const selectedWalls = floor.walls.filter((w) => selection.some((s) => s.kind === 'wall' && s.id === w.id));
+          const activeBulkStyle = selectedWalls[0]?.fillStyle || 'hatch';
+          const activeBulkThickness = selectedWalls[0]?.thickness ?? 10;
+          const hasMixedThickness = selectedWalls.some((w) => Math.abs(w.thickness - activeBulkThickness) > 0.01);
+  return (
+            <div className="space-y-3 py-1">
+              {/* Header row matching Single Wall & Area Zone */}
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-semibold text-[#f0f0f0]">
+                  Đang chọn {selection.length} đối tượng
+                </span>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    onClick={duplicateSelected}
+                    className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-white hover:bg-[#383838] transition"
+                    title="Nhân đôi (Ctrl+D)"
+                  >
+                    <Copy size={13} />
+                  </button>
+                  <button
+                    onClick={deleteSelected}
+                    className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-[#f08080] hover:bg-[#3e2929] transition"
+                    title="Xóa (Del)"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Bulk wall thickness & style when multiple walls selected */}
+              {selectedWalls.length >= 2 && (
+                <>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-medium text-[#b8b8b8]">Độ dày ({unit})</span>
+                      {hasMixedThickness && (
+                        <span className="text-[10.5px] text-[#8a8a8a]">nhiều giá trị</span>
+                      )}
+                    </div>
+                    <div className="flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]">
+                      <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">T</span>
+                      <SmartNumberInput
+                        value={fromCm(activeBulkThickness, unit)}
+                        min={fromCm(1, unit)}
+                        precision={precision}
+                        onCommit={(v) => updateSelectedWallsStyle({ thickness: Math.max(1, toCm(v, unit)) })}
+                        className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-medium text-[#b8b8b8]">Kiểu thể hiện ({selectedWalls.length})</span>
+                    <div className="grid grid-cols-4 gap-1 bg-[#242424] rounded-md p-0.5">
+                      {WALL_STYLE_OPTIONS.map((st) => (
+                        <button
+                          key={st.id}
+                          onClick={() => updateSelectedWallsStyle({ fillStyle: st.id })}
+                          className={`h-7 flex items-center justify-center rounded-[5px] transition ${
+                            activeBulkStyle === st.id
+                              ? 'bg-[#4a4a4a] text-white'
+                              : 'text-[#a8a8a8] hover:text-white hover:bg-[#323232]'
+                          }`}
+                          title={st.label}
+                        >
+                          <WallStyleIcon styleId={st.id} />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                <button
+                  onClick={groupSelected}
+                  className="h-7 flex items-center justify-center gap-1.5 rounded-md bg-[#383838] hover:bg-[#444444] text-[12px] text-[#e0e0e0] transition"
+                  title="Nhóm các đối tượng đã chọn (Ctrl+G)"
+                >
+                  <Group size={12} /> Nhóm
                 </button>
-                <button onClick={() => deleteWall(selectedWall.id)} className="p-1 rounded text-rose-400 hover:bg-rose-500/15" title="Xóa tường">
-                  <Trash2 size={14} />
+                <button
+                  onClick={ungroupSelected}
+                  disabled={!hasGroupInSelection}
+                  className="h-7 flex items-center justify-center gap-1.5 rounded-md bg-[#383838] hover:bg-[#444444] disabled:opacity-35 text-[12px] text-[#e0e0e0] transition"
+                  title="Bỏ nhóm (Ctrl+Shift+G)"
+                >
+                  <Ungroup size={12} /> Bỏ nhóm
                 </button>
               </div>
             </div>
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Chiều dài ({unit})</label>
-              <SmartNumberInput
-                value={fromCm(dist(selectedWall.x1, selectedWall.y1, selectedWall.x2, selectedWall.y2), unit)}
-                min={fromCm(1, unit)}
-                precision={precision}
-                onCommit={(v) => setWallLength(toCm(v, unit))}
-                className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100 outline-none focus:border-sky-500"
-              />
+          );
+        })()}
+
+        {/* Single Wall */}
+        {selectedWall && (
+          <div className="space-y-3 py-1">
+            {/* Header row matching Area & Figma style */}
+            <div className="flex items-center justify-between">
+              <span className="text-[13px] font-semibold text-[#f0f0f0]">Tường</span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  onClick={duplicateSelected}
+                  className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-white hover:bg-[#383838] transition"
+                  title="Nhân đôi (Ctrl+D)"
+                >
+                  <Copy size={13} />
+                </button>
+                <button
+                  onClick={() => deleteWall(selectedWall.id)}
+                  className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-[#f08080] hover:bg-[#3e2929] transition"
+                  title="Xóa tường"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
             </div>
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Độ dày ({unit})</label>
-              <SmartNumberInput
-                value={fromCm(selectedWall.thickness, unit)}
-                min={fromCm(1, unit)}
-                precision={precision}
-                onCommit={(v) => updateWall(selectedWall.id, { thickness: Math.max(1, toCm(v, unit)) }, true)}
-                className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100 outline-none focus:border-sky-500"
-              />
+
+            {/* Length & Thickness on the same row (Figma pill inputs) */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-medium text-[#b8b8b8]">Kích thước ({unit})</span>
+              <div className="flex items-center gap-1.5">
+                <div
+                  className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                  title="Chiều dài"
+                >
+                  <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">L</span>
+                  <SmartNumberInput
+                    value={fromCm(dist(selectedWall.x1, selectedWall.y1, selectedWall.x2, selectedWall.y2), unit)}
+                    min={fromCm(1, unit)}
+                    precision={precision}
+                    onCommit={(v) => setWallLength(toCm(v, unit))}
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                  />
+                </div>
+                <div
+                  className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                  title="Độ dày"
+                >
+                  <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">T</span>
+                  <SmartNumberInput
+                    value={fromCm(selectedWall.thickness, unit)}
+                    min={fromCm(1, unit)}
+                    precision={precision}
+                    onCommit={(v) => updateWall(selectedWall.id, { thickness: Math.max(1, toCm(v, unit)) }, true)}
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Wall fill style icons on a single row */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-medium text-[#b8b8b8]">Kiểu thể hiện</span>
+              <div className="grid grid-cols-4 gap-1 bg-[#242424] rounded-md p-0.5">
+                {WALL_STYLE_OPTIONS.map((st) => (
+                  <button
+                    key={st.id}
+                    onClick={() => updateWall(selectedWall.id, { fillStyle: st.id }, true)}
+                    className={`h-7 flex items-center justify-center rounded-[5px] transition ${
+                      (selectedWall.fillStyle || 'hatch') === st.id
+                        ? 'bg-[#4a4a4a] text-white'
+                        : 'text-[#a8a8a8] hover:text-white hover:bg-[#323232]'
+                    }`}
+                    title={st.label}
+                  >
+                    <WallStyleIcon styleId={st.id} />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="pt-0.5">
+              <button
+                onClick={() =>
+                  updateAllWallsStyle({
+                    fillStyle: selectedWall.fillStyle || 'hatch',
+                    color: selectedWall.color || '#2c3540',
+                  })
+                }
+                className="w-full h-7 rounded-md bg-[#383838] hover:bg-[#444444] text-[12px] text-[#e0e0e0] transition"
+                title="Áp dụng kiểu & màu này cho tất cả tường trên tầng hiện tại"
+              >
+                Áp dụng cho tất cả tường
+              </button>
             </div>
           </div>
         )}
 
         {/* Single Opening */}
         {selectedOpening && (
-          <div className="space-y-2.5 bg-slate-950/60 border border-slate-800 rounded-lg p-2.5">
+          <div className="space-y-2 bg-[#262626] border border-[#3f3f3f] rounded-md p-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-sky-300">Cửa</span>
-              <button onClick={() => deleteOpening(selectedOpening.id)} className="p-1 rounded text-rose-400 hover:bg-rose-500/15" title="Xóa cửa">
+              <span className="text-[13px] font-semibold text-[#f0f0f0]">Cửa</span>
+              <button onClick={() => deleteOpening(selectedOpening.id)} className="p-1 rounded-md text-[#f08080] hover:bg-[#5c2626]" title="Xóa cửa">
                 <Trash2 size={14} />
               </button>
             </div>
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Loại cửa</label>
+              <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Loại cửa</label>
               <select
                 value={selectedOpening.type}
                 onChange={(e) => updateOpening(selectedOpening.id, { type: e.target.value as OpeningType }, true)}
-                className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 outline-none"
+                className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] text-[#e8eaed] outline-none focus:border-[#666666]"
               >
                 <option value="door">Cửa đi 1 cánh</option>
                 <option value="double-door">Cửa đi 2 cánh</option>
@@ -200,28 +600,91 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
               </select>
             </div>
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Chiều rộng ({unit})</label>
+              <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Chiều rộng ({unit})</label>
               <SmartNumberInput
                 value={fromCm(selectedOpening.width, unit)}
                 min={fromCm(5, unit)}
                 precision={precision}
                 onCommit={(v) => updateOpening(selectedOpening.id, { width: Math.max(5, toCm(v, unit)) }, true)}
-                className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100 outline-none focus:border-sky-500"
+                className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] font-mono text-[#e8eaed] outline-none focus:border-[#666666]"
               />
             </div>
+            {(() => {
+              const hostWall = floor.walls.find((w) => w.id === selectedOpening.wallId);
+              if (!hostWall) return null;
+              const wallLen = Math.max(1, dist(hostWall.x1, hostWall.y1, hostWall.x2, hostWall.y2));
+              const halfW = selectedOpening.width / 2;
+              const distStart = Math.max(0, selectedOpening.t * wallLen - halfW);
+              const distEnd = Math.max(0, (1 - selectedOpening.t) * wallLen - halfW);
+              const minT = Math.min(0.49, halfW / wallLen);
+              const maxT = Math.max(0.51, 1 - halfW / wallLen);
+  return (
+                <div className="pt-1.5 border-t border-[#363636] space-y-1.5">
+                  <div className="text-[11.5px] uppercase tracking-wider text-[#9a9a9a]">Căn gióng trên tường</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      onClick={() => updateOpening(selectedOpening.id, { t: minT }, true)}
+                      className="py-1.5 rounded-md bg-[#383838] hover:bg-[#e8e8e8] text-[#181818] border border-[#3f3f3f] text-[11.5px] text-[#e8eaed]"
+                    >
+                      Sát trái
+                    </button>
+                    <button
+                      onClick={() => updateOpening(selectedOpening.id, { t: 0.5 }, true)}
+                      className="py-1.5 rounded-md bg-[#e8e8e8] text-[#181818] hover:bg-white border border-[#e8e8e8] text-[11.5px] font-semibold"
+                    >
+                      Giữa tường
+                    </button>
+                    <button
+                      onClick={() => updateOpening(selectedOpening.id, { t: maxT }, true)}
+                      className="py-1.5 rounded-md bg-[#383838] hover:bg-[#e8e8e8] text-[#181818] border border-[#3f3f3f] text-[11.5px] text-[#e8eaed]"
+                    >
+                      Sát phải
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label className="block text-[11.5px] text-[#9a9a9a] mb-0.5">Cách đầu ({unit})</label>
+                      <SmartNumberInput
+                        value={fromCm(distStart, unit)}
+                        min={0}
+                        precision={precision}
+                        onCommit={(v) => {
+                          const targetT = (toCm(v, unit) + halfW) / wallLen;
+                          updateOpening(selectedOpening.id, { t: Math.max(0.02, Math.min(0.98, targetT)) }, true);
+                        }}
+                        className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-1.5 py-1 text-[12.5px] font-mono text-[#e8eaed] outline-none focus:border-[#666666]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] text-[#9a9a9a] mb-0.5">Cách cuối ({unit})</label>
+                      <SmartNumberInput
+                        value={fromCm(distEnd, unit)}
+                        min={0}
+                        precision={precision}
+                        onCommit={(v) => {
+                          const targetT = 1 - (toCm(v, unit) + halfW) / wallLen;
+                          updateOpening(selectedOpening.id, { t: Math.max(0.02, Math.min(0.98, targetT)) }, true);
+                        }}
+                        className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-1.5 py-1 text-[12.5px] font-mono text-[#e8eaed] outline-none focus:border-[#666666]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
             {selectedOpening.type !== 'window' && selectedOpening.type !== 'sliding-door' && (
-              <div className="flex gap-1.5">
+              <div className="flex gap-1">
                 {selectedOpening.type === 'door' && (
                   <button
                     onClick={() => updateOpening(selectedOpening.id, { flipH: !selectedOpening.flipH }, true)}
-                    className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200"
+                    className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-md bg-[#383838] hover:bg-[#464646] border border-[#3f3f3f] text-[12.5px] text-[#e8eaed]"
                   >
                     <FlipHorizontal size={13} /> Đổi bản lề
                   </button>
                 )}
                 <button
                   onClick={() => updateOpening(selectedOpening.id, { flipV: !selectedOpening.flipV }, true)}
-                  className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200"
+                  className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-md bg-[#383838] hover:bg-[#464646] border border-[#3f3f3f] text-[12.5px] text-[#e8eaed]"
                 >
                   <FlipVertical size={13} /> Mở ngược
                 </button>
@@ -232,84 +695,117 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
 
         {/* Single Furniture */}
         {selectedFurniture && (
-          <div className="space-y-2.5 bg-slate-950/60 border border-slate-800 rounded-lg p-2.5">
+          <div className="space-y-3 py-1">
+            {/* Header row matching Wall / Area / Section style */}
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-sky-300 truncate">{selectedFurniture.name}</span>
-              <div className="flex items-center gap-1">
-                <button onClick={duplicateSelected} className="p-1 rounded text-slate-300 hover:bg-slate-800" title="Nhân đôi (Ctrl+D)">
+              <span className="text-[13px] font-semibold text-[#f0f0f0] truncate">
+                {selectedFurniture.name}
+              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  onClick={duplicateSelected}
+                  className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-white hover:bg-[#383838] transition"
+                  title="Nhân đôi (Ctrl+D)"
+                >
                   <Copy size={13} />
                 </button>
-                <button onClick={() => deleteFurniture(selectedFurniture.id)} className="p-1 rounded text-rose-400 hover:bg-rose-500/15" title="Xóa">
-                  <Trash2 size={14} />
+                <button
+                  onClick={() => deleteFurniture(selectedFurniture.id)}
+                  className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-[#f08080] hover:bg-[#3e2929] transition"
+                  title="Xóa"
+                >
+                  <Trash2 size={13} />
                 </button>
               </div>
             </div>
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Tên hiển thị</label>
-              <input
-                type="text"
-                value={selectedFurniture.name}
-                onChange={(e) => updateFurniture(selectedFurniture.id, { name: e.target.value })}
-                className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Rộng ({unit})</label>
-                <SmartNumberInput
-                  value={fromCm(selectedFurniture.width, unit)}
-                  min={fromCm(1, unit)}
-                  precision={precision}
-                  onCommit={(v) => updateFurniture(selectedFurniture.id, { width: Math.max(1, toCm(v, unit)) }, true)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100 outline-none focus:border-sky-500"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Sâu ({unit})</label>
-                <SmartNumberInput
-                  value={fromCm(selectedFurniture.depth, unit)}
-                  min={fromCm(1, unit)}
-                  precision={precision}
-                  onCommit={(v) => updateFurniture(selectedFurniture.id, { depth: Math.max(1, toCm(v, unit)) }, true)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100 outline-none focus:border-sky-500"
-                />
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-                <span>Góc xoay</span>
-                <span className="font-mono text-sky-300">{selectedFurniture.rotation}°</span>
-              </div>
+
+            {/* Name input */}
+            <input
+              type="text"
+              value={selectedFurniture.name}
+              onChange={(e) => updateFurniture(selectedFurniture.id, { name: e.target.value })}
+              placeholder="Tên đồ nội thất"
+              className="w-full h-7 bg-[#383838] rounded-md px-2.5 text-[12px] text-[#f0f0f0] outline-none ring-1 ring-transparent focus:ring-[#5a8dee]"
+            />
+
+            {/* Dimensions row (W / D pills) */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-medium text-[#b8b8b8]">Kích thước ({unit})</span>
               <div className="flex items-center gap-1.5">
-                <input
-                  type="range"
-                  min={0}
-                  max={359}
-                  value={selectedFurniture.rotation}
-                  onChange={(e) => updateFurniture(selectedFurniture.id, { rotation: Number(e.target.value) })}
-                  className="flex-1 accent-sky-500"
-                />
-                <button onClick={() => rotateFurniture(selectedFurniture.id, 90)} className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200" title="Xoay 90° (R)">
+                <div
+                  className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                  title="Chiều rộng"
+                >
+                  <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">W</span>
+                  <SmartNumberInput
+                    value={fromCm(selectedFurniture.width, unit)}
+                    min={fromCm(1, unit)}
+                    precision={precision}
+                    onCommit={(v) => updateFurniture(selectedFurniture.id, { width: Math.max(1, toCm(v, unit)) }, true)}
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                  />
+                </div>
+                <div
+                  className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                  title="Chiều sâu"
+                >
+                  <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">D</span>
+                  <SmartNumberInput
+                    value={fromCm(selectedFurniture.depth, unit)}
+                    min={fromCm(1, unit)}
+                    precision={precision}
+                    onCommit={(v) => updateFurniture(selectedFurniture.id, { depth: Math.max(1, toCm(v, unit)) }, true)}
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Rotation numeric input + quick rotate 90° button */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-medium text-[#b8b8b8]">Góc xoay (°)</span>
+              <div className="flex items-center gap-1.5">
+                <div
+                  className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                  title="Nhập góc xoay (0–359°)"
+                >
+                  <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">∠</span>
+                  <SmartNumberInput
+                    value={selectedFurniture.rotation}
+                    precision={0}
+                    onCommit={(v) =>
+                      updateFurniture(
+                        selectedFurniture.id,
+                        { rotation: ((Math.round(v) % 360) + 360) % 360 },
+                        true
+                      )
+                    }
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                  />
+                  <span className="text-[11px] text-[#8e8e8e] select-none shrink-0">°</span>
+                </div>
+                <button
+                  onClick={() => rotateFurniture(selectedFurniture.id, 90)}
+                  className="w-7 h-7 flex items-center justify-center rounded-md bg-[#383838] hover:bg-[#444444] text-[#d4d4d4] hover:text-white shrink-0 transition"
+                  title="Xoay 90°"
+                >
                   <RotateCw size={13} />
                 </button>
               </div>
-            </div>
-            <div className="text-[10px] text-slate-500">
-              Mẹo: kéo 4 ô vuông ở góc để phóng to/thu nhỏ tự do (giữ Shift để giữ tỷ lệ).
             </div>
           </div>
         )}
 
         {/* Single Label */}
         {selectedLabel && (
-          <div className="space-y-2.5 bg-slate-950/60 border border-slate-800 rounded-lg p-2.5">
+          <div className="space-y-2 bg-[#262626] border border-[#3f3f3f] rounded-md p-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-sky-300">Ghi chú</span>
+              <span className="text-[13px] font-semibold text-[#f0f0f0]">Ghi chú</span>
               <div className="flex items-center gap-1">
-                <button onClick={duplicateSelected} className="p-1 rounded text-slate-300 hover:bg-slate-800" title="Nhân đôi (Ctrl+D)">
+                <button onClick={duplicateSelected} className="p-1 rounded-md text-[#d4d4d4] hover:bg-[#464646]" title="Nhân đôi (Ctrl+D)">
                   <Copy size={13} />
                 </button>
-                <button onClick={() => deleteLabel(selectedLabel.id)} className="p-1 rounded text-rose-400 hover:bg-rose-500/15">
+                <button onClick={() => deleteLabel(selectedLabel.id)} className="p-1 rounded-md text-[#f08080] hover:bg-[#5c2626]">
                   <Trash2 size={14} />
                 </button>
               </div>
@@ -318,73 +814,364 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
               type="text"
               value={selectedLabel.text}
               onChange={(e) => updateLabel(selectedLabel.id, { text: e.target.value })}
-              className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
+              className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] text-[#e8eaed] outline-none focus:border-[#666666]"
             />
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Cỡ chữ</label>
+              <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Cỡ chữ</label>
               <input
                 type="range"
                 min={10}
                 max={48}
                 value={selectedLabel.fontSize}
                 onChange={(e) => updateLabel(selectedLabel.id, { fontSize: Number(e.target.value) })}
-                className="w-full accent-sky-500"
+                className="w-full accent-[#e8e8e8]"
               />
             </div>
           </div>
         )}
 
         {/* Single Measure */}
-        {selectedMeasure && (
-          <div className="space-y-2 bg-slate-950/60 border border-slate-800 rounded-lg p-2.5">
+        {selectedMeasure && (() => {
+          const measureColor = selectedMeasure.color || '#f0f2f5';
+  return (
+            <div className="space-y-2.5 bg-[#262626] border border-[#3f3f3f] rounded-md p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-semibold text-[#f0f0f0]">Đường đo</span>
+                <div className="flex items-center gap-1">
+                  <button onClick={duplicateSelected} className="p-1 rounded-md text-[#d4d4d4] hover:bg-[#464646]" title="Nhân đôi (Ctrl+D)">
+                    <Copy size={14} />
+                  </button>
+                  <button onClick={() => deleteMeasure(selectedMeasure.id)} className="p-1 rounded-md text-[#f08080] hover:bg-[#5c2626]" title="Xóa đường đo (Del)">
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              </div>
+              <div className="text-sm font-mono font-bold" style={{ color: measureColor }}>
+                {formatLength(dist(selectedMeasure.x1, selectedMeasure.y1, selectedMeasure.x2, selectedMeasure.y2), unit)}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Single Angle Measure */}
+        {selectedAngle && (() => {
+          const deg = computeAngleDeg(
+            selectedAngle.vx,
+            selectedAngle.vy,
+            selectedAngle.x1,
+            selectedAngle.y1,
+            selectedAngle.x2,
+            selectedAngle.y2
+          );
+          const angleColor = selectedAngle.color || '#f0f2f5';
+  return (
+            <div className="space-y-2.5 bg-[#262626] border border-[#3f3f3f] rounded-md p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-semibold text-[#f0f2f5]">Đo góc</span>
+                <div className="flex items-center gap-1">
+                  <button onClick={duplicateSelected} className="p-1 rounded-md text-[#d4d4d4] hover:bg-[#464646]" title="Nhân đôi">
+                    <Copy size={14} />
+                  </button>
+                  <button onClick={() => deleteAngleMeasure(selectedAngle.id)} className="p-1 rounded-md text-[#f08080] hover:bg-[#5c2626]" title="Xóa đo góc (Del)">
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              </div>
+              <div className="text-sm font-mono font-bold" style={{ color: angleColor }}>{deg.toFixed(1)}°</div>
+              <div>
+                <div className="flex items-center justify-between text-[12.5px] text-[#9a9a9a] mb-1">
+                  <span>Bán kính cung</span>
+                  <span className="font-mono">{formatLength(selectedAngle.radius, unit)}</span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={300}
+                  step={5}
+                  value={selectedAngle.radius}
+                  onChange={(e) => updateAngleMeasure(selectedAngle.id, { radius: Number(e.target.value) })}
+                  className="w-full accent-[#e8e8e8]"
+                />
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Single Section (Figma Section frame) */}
+        {selectedSection && (
+          <div className="space-y-3 py-1">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-amber-300">Đường đo</span>
-              <div className="flex items-center gap-1">
-                <button onClick={duplicateSelected} className="p-1 rounded text-slate-300 hover:bg-slate-800" title="Nhân đôi (Ctrl+D)">
+              <span className="text-[13px] font-semibold text-[#f0f0f0] flex items-center gap-1.5 truncate">
+                <BoxSelect size={13} className="text-[#7cc4ff] shrink-0" />
+                <span className="truncate">{selectedSection.name}</span>
+              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  onClick={() => resizeSectionToFit(selectedSection.id, 100)}
+                  className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-white hover:bg-[#383838] transition"
+                  title="Resize to Fit — Tự ôm vừa nội dung bên trong (giữ lề 1m)"
+                >
+                  <Shrink size={13} />
+                </button>
+                <button
+                  onClick={duplicateSelected}
+                  className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-white hover:bg-[#383838] transition"
+                  title="Nhân đôi (Ctrl+D)"
+                >
                   <Copy size={13} />
                 </button>
-                <button onClick={() => deleteMeasure(selectedMeasure.id)} className="p-1 rounded text-rose-400 hover:bg-rose-500/15">
-                  <Trash2 size={14} />
+                <button
+                  onClick={() => deleteSection(selectedSection.id)}
+                  className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-[#f08080] hover:bg-[#3e2929] transition"
+                  title="Xóa vùng chọn"
+                >
+                  <Trash2 size={13} />
                 </button>
               </div>
             </div>
-            <div className="text-sm font-mono font-bold text-amber-200">
-              {formatLength(dist(selectedMeasure.x1, selectedMeasure.y1, selectedMeasure.x2, selectedMeasure.y2), unit)}
+
+            <input
+              type="text"
+              value={selectedSection.name}
+              onChange={(e) => updateSection(selectedSection.id, { name: e.target.value })}
+              placeholder="Tên vùng chọn"
+              className="w-full h-7 bg-[#383838] rounded-md px-2.5 text-[12px] text-[#f0f0f0] outline-none ring-1 ring-transparent focus:ring-[#5a8dee]"
+            />
+
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-medium text-[#b8b8b8]">Kích thước ({unit})</span>
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]">
+                  <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">W</span>
+                  <SmartNumberInput
+                    value={fromCm(selectedSection.width, unit)}
+                    min={fromCm(40, unit)}
+                    precision={precision}
+                    onCommit={(v) => updateSection(selectedSection.id, { width: Math.max(40, toCm(v, unit)) }, true)}
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                  />
+                </div>
+                <div className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]">
+                  <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">H</span>
+                  <SmartNumberInput
+                    value={fromCm(selectedSection.height, unit)}
+                    min={fromCm(40, unit)}
+                    precision={precision}
+                    onCommit={(v) => updateSection(selectedSection.id, { height: Math.max(40, toCm(v, unit)) }, true)}
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <button
+                onClick={() => handleZoomToSection(selectedSection)}
+                className="h-7 flex items-center justify-center gap-1.5 rounded-md bg-[#383838] hover:bg-[#444444] text-[12px] text-[#e0e0e0] transition"
+                title="Phóng to vừa khít vùng chọn này"
+              >
+                <Focus size={12} /> Xem vùng
+              </button>
+              <button
+                onClick={() => handleExportSectionPng(selectedSection)}
+                className="h-7 flex items-center justify-center gap-1.5 rounded-md bg-[#e8e8e8] hover:bg-white text-[#181818] text-[12px] font-semibold transition"
+                title="Xuất ảnh PNG đúng kích thước vùng chọn"
+              >
+                <Download size={12} /> Xuất PNG
+              </button>
             </div>
           </div>
         )}
 
+        {/* Single Area Zone */}
+        {selectedArea && (() => {
+          const bbox = getAreaZoneBBox(selectedArea);
+          const bboxW = Math.max(0, bbox.maxX - bbox.minX);
+          const bboxH = Math.max(0, bbox.maxY - bbox.minY);
+          const canEditEdges = selectedArea.shape !== 'ellipse' && selectedArea.points.length <= 12;
+  return (
+            <div className="space-y-3 py-1">
+              {/* Header row matching Figma section title */}
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-semibold text-[#f0f0f0] flex items-center gap-1.5 truncate">
+                  <Shapes size={13} className="text-[#b8b8b8] shrink-0" />
+                  <span className="truncate">{selectedArea.name}</span>
+                </span>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    onClick={duplicateSelected}
+                    className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-white hover:bg-[#383838] transition"
+                    title="Nhân đôi (Ctrl+D)"
+                  >
+                    <Copy size={13} />
+                  </button>
+                  <button
+                    onClick={() => deleteAreaZone(selectedArea.id)}
+                    className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-[#f08080] hover:bg-[#3e2929] transition"
+                    title="Xóa vùng"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Name input */}
+              <input
+                type="text"
+                value={selectedArea.name}
+                onChange={(e) => updateAreaZone(selectedArea.id, { name: e.target.value })}
+                placeholder="Tên vùng diện tích"
+                className="w-full h-7 bg-[#383838] rounded-md px-2.5 text-[12px] text-[#f0f0f0] outline-none ring-1 ring-transparent focus:ring-[#5a8dee]"
+              />
+
+              {/* Dimensions row (Figma W / H + independent edges toggle icon) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-[#b8b8b8]">Kích thước ({unit})</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {/* Width pill */}
+                  <div className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]">
+                    <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">W</span>
+                    <SmartNumberInput
+                      value={fromCm(bboxW, unit)}
+                      min={fromCm(10, unit)}
+                      precision={precision}
+                      onCommit={(v) => setAreaZoneDimensions(selectedArea.id, toCm(v, unit), undefined)}
+                      className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                    />
+                  </div>
+                  {/* Height pill */}
+                  <div className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]">
+                    <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">H</span>
+                    <SmartNumberInput
+                      value={fromCm(bboxH, unit)}
+                      min={fromCm(10, unit)}
+                      precision={precision}
+                      onCommit={(v) => setAreaZoneDimensions(selectedArea.id, undefined, toCm(v, unit))}
+                      className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                    />
+                  </div>
+                  {/* Individual edges toggle icon (Figma independent corner radius style) */}
+                  <button
+                    disabled={!canEditEdges}
+                    onClick={() => setShowAreaEdges((prev) => !prev)}
+                    className={`w-7 h-7 flex items-center justify-center rounded-md shrink-0 transition disabled:opacity-30 ${
+                      showAreaEdges && canEditEdges
+                        ? 'bg-[#384457] text-[#7cc4ff]'
+                        : 'text-[#b8b8b8] hover:text-white hover:bg-[#383838]'
+                    }`}
+                    title={
+                      canEditEdges
+                        ? 'Chỉnh độ dài từng cạnh'
+                        : selectedArea.shape === 'ellipse'
+                          ? 'Chuyển thành đa giác để chỉnh từng cạnh'
+                          : 'Hỗ trợ tối đa 12 cạnh'
+                    }
+                  >
+                    <Scan size={14} />
+                  </button>
+                </div>
+
+                {/* Expanded individual edge lengths (2-column Figma grid) */}
+                {showAreaEdges && canEditEdges && (
+                  <div className="grid grid-cols-2 gap-1.5 pt-1 pr-8">
+                    {selectedArea.points.map((p, i) => {
+                      const next = selectedArea.points[(i + 1) % selectedArea.points.length];
+                      const lenCm = dist(p.x, p.y, next.x, next.y);
+  return (
+                        <div
+                          key={i}
+                          className="flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                        >
+                          <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">
+                            C{i + 1}
+                          </span>
+                          <SmartNumberInput
+                            value={fromCm(lenCm, unit)}
+                            min={fromCm(1, unit)}
+                            precision={precision}
+                            onCommit={(v) => setAreaEdgeLength(selectedArea.id, i, toCm(v, unit))}
+                            className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Compact Vertex Actions */}
+              {selectedArea.shape === 'ellipse' ? (
+                <button
+                  onClick={() => {
+                    convertEllipseToPolygon(selectedArea.id, 12);
+                    setAreaEditMode('points');
+                  }}
+                  className="w-full h-7 flex items-center justify-center gap-1.5 rounded-md bg-[#383838] hover:bg-[#444444] text-[12px] text-[#e0e0e0] transition"
+                  title="Chuyển Elip thành đa giác 12 điểm để thêm/bớt/uốn điểm tự do"
+                >
+                  <Plus size={12} /> Chuyển thành đa giác
+                </button>
+              ) : (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() => {
+                      const p0 = selectedArea.points[0];
+                      const p1 = selectedArea.points[1];
+                      addAreaVertex(selectedArea.id, 0, { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 });
+                      setAreaEditMode('points');
+                    }}
+                    className="h-7 flex items-center justify-center gap-1 rounded-md bg-[#383838] hover:bg-[#444444] text-[12px] text-[#e0e0e0] transition"
+                    title="Thêm điểm mới trên cạnh 1"
+                  >
+                    <Plus size={12} /> Thêm điểm
+                  </button>
+                  <button
+                    disabled={selectedAreaVertices.length === 0 || selectedArea.points.length <= 3}
+                    onClick={() => removeSelectedAreaVertices(selectedArea.id)}
+                    className="h-7 flex items-center justify-center gap-1 rounded-md bg-[#383838] hover:bg-[#5c2626] disabled:opacity-35 text-[12px] text-[#e0e0e0] hover:text-[#ffb4b4] transition"
+                    title="Xóa các điểm đang chọn (giữ tối thiểu 3 điểm)"
+                  >
+                    − Xóa điểm
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Single La Kinh Compass */}
         {selectedCompass && (() => {
           const bearing = getBearingInfo(normalizeAngle(-selectedCompass.rotation));
-          return (
-            <div className="space-y-2.5 bg-amber-950/25 border border-amber-500/40 rounded-lg p-2.5">
+  return (
+            <div className="space-y-2 bg-[#332c1e] border border-[#9e7a28] rounded-md p-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-amber-300 flex items-center gap-1">
+                <span className="text-[13px] font-semibold text-[#f0c659] flex items-center gap-1">
                   <Compass size={13} /> {selectedCompass.name}
                 </span>
                 <div className="flex items-center gap-1">
-                  <button onClick={duplicateSelected} className="p-1 rounded text-slate-200 hover:bg-slate-800" title="Nhân đôi La Kinh (Ctrl+D)">
+                  <button onClick={duplicateSelected} className="p-1 rounded-md text-[#e8eaed] hover:bg-[#4d4126]" title="Nhân đôi La Kinh (Ctrl+D)">
                     <Copy size={13} />
                   </button>
-                  <button onClick={() => deleteCompass(selectedCompass.id)} className="p-1 rounded text-rose-400 hover:bg-rose-500/15" title="Xóa La Kinh">
+                  <button onClick={() => deleteCompass(selectedCompass.id)} className="p-1 rounded-md text-[#f08080] hover:bg-[#5c2626]" title="Xóa La Kinh">
                     <Trash2 size={14} />
                   </button>
                 </div>
               </div>
-              <div className="rounded-md bg-slate-950/80 border border-amber-500/25 p-2 text-center">
-                <div className="text-[10px] text-slate-400">Hướng phía trên bản vẽ</div>
-                <div className="text-sm font-bold text-amber-300 mt-0.5">
+              <div className="rounded-md bg-[#212830] border border-[#7d6224] p-2 text-center">
+                <div className="text-[11.5px] text-[#9a9a9a]">Hướng phía trên bản vẽ</div>
+                <div className="text-sm font-bold text-[#fde08d] mt-0.5">
                   {bearing.degree}° — {bearing.direction.name} ({bearing.direction.trigram})
                 </div>
-                <div className="text-[11px] text-slate-300">
-                  Sơn <strong className="text-amber-200">{bearing.mountain.name}</strong> • Hành {bearing.mountain.element}
+                <div className="text-[12.5px] text-[#e0e0e0]">
+                  Sơn <strong className="text-[#f0c659]">{bearing.mountain.name}</strong> • Hành {bearing.mountain.element}
                 </div>
               </div>
               <div>
-                <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1">
+                <div className="flex items-center justify-between text-[12.5px] text-[#d4d4d4] mb-1">
                   <span>Góc xoay</span>
-                  <span className="font-mono text-amber-300">{selectedCompass.rotation}°</span>
+                  <span className="font-mono text-[#f0c659]">{selectedCompass.rotation}°</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -394,20 +1181,20 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
                     step={0.5}
                     value={selectedCompass.rotation}
                     onChange={(e) => updateCompass(selectedCompass.id, { rotation: Number(e.target.value) })}
-                    className="flex-1 accent-amber-500"
+                    className="flex-1 accent-[#c79a2e]"
                   />
                   <SmartNumberInput
                     value={selectedCompass.rotation}
                     precision={1}
                     onCommit={(v) => updateCompass(selectedCompass.id, { rotation: normalizeAngle(v) }, true)}
-                    className="w-14 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[11px] font-mono text-amber-200 outline-none"
+                    className="w-14 bg-[#383838] border border-[#3f3f3f] rounded-md px-1.5 py-0.5 text-[12.5px] font-mono text-[#fde08d] outline-none"
                   />
                 </div>
               </div>
               <div>
-                <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1">
+                <div className="flex items-center justify-between text-[12.5px] text-[#d4d4d4] mb-1">
                   <span>Bán kính</span>
-                  <span className="font-mono text-slate-400">{formatLength(selectedCompass.radius, unit)}</span>
+                  <span className="font-mono text-[#9a9a9a]">{formatLength(selectedCompass.radius, unit)}</span>
                 </div>
                 <input
                   type="range"
@@ -416,13 +1203,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
                   step={10}
                   value={selectedCompass.radius}
                   onChange={(e) => updateCompass(selectedCompass.id, { radius: Number(e.target.value) })}
-                  className="w-full accent-amber-500"
+                  className="w-full accent-[#c79a2e]"
                 />
               </div>
               <div>
-                <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1">
+                <div className="flex items-center justify-between text-[12.5px] text-[#d4d4d4] mb-1">
                   <span>Độ mờ</span>
-                  <span className="font-mono text-slate-400">{Math.round(selectedCompass.opacity * 100)}%</span>
+                  <span className="font-mono text-[#9a9a9a]">{Math.round(selectedCompass.opacity * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -431,32 +1218,32 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
                   step={0.05}
                   value={selectedCompass.opacity}
                   onChange={(e) => updateCompass(selectedCompass.id, { opacity: Number(e.target.value) })}
-                  className="w-full accent-amber-500"
+                  className="w-full accent-[#c79a2e]"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
+              <div className="grid grid-cols-2 gap-1.5 text-[12.5px] text-[#e0e0e0]">
                 <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={selectedCompass.show24Mountains} onChange={(e) => updateCompass(selectedCompass.id, { show24Mountains: e.target.checked })} className="accent-amber-500" />
+                  <input type="checkbox" checked={selectedCompass.show24Mountains} onChange={(e) => updateCompass(selectedCompass.id, { show24Mountains: e.target.checked })} className="accent-[#c79a2e]" />
                   24 Sơn hướng
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={selectedCompass.showBagua} onChange={(e) => updateCompass(selectedCompass.id, { showBagua: e.target.checked })} className="accent-amber-500" />
+                  <input type="checkbox" checked={selectedCompass.showBagua} onChange={(e) => updateCompass(selectedCompass.id, { showBagua: e.target.checked })} className="accent-[#c79a2e]" />
                   8 Bát quái
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={selectedCompass.showDegrees} onChange={(e) => updateCompass(selectedCompass.id, { showDegrees: e.target.checked })} className="accent-amber-500" />
+                  <input type="checkbox" checked={selectedCompass.showDegrees} onChange={(e) => updateCompass(selectedCompass.id, { showDegrees: e.target.checked })} className="accent-[#c79a2e]" />
                   Vạch độ số
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={selectedCompass.showRays} onChange={(e) => updateCompass(selectedCompass.id, { showRays: e.target.checked })} className="accent-amber-500" />
+                  <input type="checkbox" checked={selectedCompass.showRays} onChange={(e) => updateCompass(selectedCompass.id, { showRays: e.target.checked })} className="accent-[#c79a2e]" />
                   Tia phân cung
                 </label>
               </div>
               <button
                 onClick={() => updateCompass(selectedCompass.id, { locked: !selectedCompass.locked })}
-                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-200"
+                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#383838] hover:bg-[#464646] border border-[#3f3f3f] text-[12.5px] font-medium text-[#e8eaed]"
               >
-                {selectedCompass.locked ? <Lock size={13} className="text-amber-400" /> : <Unlock size={13} />}
+                {selectedCompass.locked ? <Lock size={13} className="text-[#f0c659]" /> : <Unlock size={13} />}
                 {selectedCompass.locked ? 'Đang khóa La Kinh' : 'Khóa vị trí La Kinh'}
               </button>
             </div>
@@ -466,46 +1253,46 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
         {/* Single Cửu Cung Phi Tinh */}
         {selectedFS && (() => {
           const chart = calculateFlyingStars(selectedFS.period, selectedFS.facingDegree);
-          return (
-            <div className="space-y-2.5 bg-purple-950/25 border border-purple-500/40 rounded-lg p-2.5">
+  return (
+            <div className="space-y-2 bg-[#32273e] border border-[#8e63b8] rounded-md p-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-purple-300 flex items-center gap-1">
+                <span className="text-[13px] font-semibold text-[#d6b8ff] flex items-center gap-1">
                   <Grid2X2 size={13} /> {selectedFS.name}
                 </span>
                 <div className="flex items-center gap-1">
-                  <button onClick={duplicateSelected} className="p-1 rounded text-slate-200 hover:bg-slate-800" title="Nhân đôi (Ctrl+D)">
+                  <button onClick={duplicateSelected} className="p-1 rounded-md text-[#e8eaed] hover:bg-[#49375c]" title="Nhân đôi (Ctrl+D)">
                     <Copy size={13} />
                   </button>
-                  <button onClick={() => deleteFlyingStar(selectedFS.id)} className="p-1 rounded text-rose-400 hover:bg-rose-500/15" title="Xóa">
+                  <button onClick={() => deleteFlyingStar(selectedFS.id)} className="p-1 rounded-md text-[#f08080] hover:bg-[#5c2626]" title="Xóa">
                     <Trash2 size={14} />
                   </button>
                 </div>
               </div>
 
-              <div className="rounded-md bg-slate-950/80 border border-purple-500/30 p-2 text-center">
-                <div className="text-xs font-bold text-purple-200">
+              <div className="rounded-md bg-[#212830] border border-[#744e99] p-2 text-center">
+                <div className="text-[13px] font-bold text-[#e5d1ff]">
                   Vận {chart.period} · Tọa {chart.sitting.name} – Hướng {chart.facing.name}
                 </div>
-                <div className="text-[10px] text-slate-400 mt-0.5">
+                <div className="text-[11.5px] text-[#9a9a9a] mt-0.5">
                   S = Sơn Tinh • Giữa = Vận Tinh • H = Hướng Tinh
                 </div>
               </div>
 
               <button
                 onClick={() => fitFlyingStarToHouse(selectedFS.id)}
-                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded bg-purple-600/30 hover:bg-purple-600/45 border border-purple-400/40 text-[11px] font-semibold text-purple-100"
+                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#503969] hover:bg-[#614580] border border-[#9670bd] text-[12.5px] font-semibold text-white"
                 title="Tự căn kích thước Cửu Cung khớp đúng toàn bộ khung tường nhà"
               >
                 <Maximize2 size={13} /> Khớp khung nhà đang vẽ
               </button>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-1.5">
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Vận (1–9)</label>
+                  <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Vận (1–9)</label>
                   <select
                     value={selectedFS.period}
                     onChange={(e) => updateFlyingStar(selectedFS.id, { period: Number(e.target.value) }, true)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 outline-none"
+                    className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] text-[#e8eaed] outline-none"
                   >
                     {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((p) => (
                       <option key={p} value={p}>
@@ -515,43 +1302,43 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Hướng độ (°)</label>
+                  <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Hướng độ (°)</label>
                   <SmartNumberInput
                     value={selectedFS.facingDegree}
                     precision={1}
                     onCommit={(v) => updateFlyingStar(selectedFS.id, { facingDegree: normalizeAngle(v) }, true)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-purple-200 outline-none focus:border-purple-400"
+                    className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] font-mono text-[#e5d1ff] outline-none focus:border-[#a778d6]"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-1.5">
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Rộng ({unit})</label>
+                  <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Rộng ({unit})</label>
                   <SmartNumberInput
                     value={fromCm(selectedFS.width, unit)}
                     min={fromCm(50, unit)}
                     precision={precision}
                     onCommit={(v) => updateFlyingStar(selectedFS.id, { width: Math.max(50, toCm(v, unit)) }, true)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100 outline-none"
+                    className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] font-mono text-[#e8eaed] outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Dài ({unit})</label>
+                  <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Dài ({unit})</label>
                   <SmartNumberInput
                     value={fromCm(selectedFS.height, unit)}
                     min={fromCm(50, unit)}
                     precision={precision}
                     onCommit={(v) => updateFlyingStar(selectedFS.id, { height: Math.max(50, toCm(v, unit)) }, true)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100 outline-none"
+                    className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] font-mono text-[#e8eaed] outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1">
+                <div className="flex items-center justify-between text-[12.5px] text-[#d4d4d4] mb-1">
                   <span>Độ mờ</span>
-                  <span className="font-mono text-slate-400">{Math.round(selectedFS.opacity * 100)}%</span>
+                  <span className="font-mono text-[#9a9a9a]">{Math.round(selectedFS.opacity * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -560,11 +1347,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
                   step={0.05}
                   value={selectedFS.opacity}
                   onChange={(e) => updateFlyingStar(selectedFS.id, { opacity: Number(e.target.value) })}
-                  className="w-full accent-purple-500"
+                  className="w-full accent-[#8e63b8]"
                 />
               </div>
 
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] pt-1 border-t border-purple-500/20">
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] pt-1 border-t border-[#5a4270]">
                 <span className="text-amber-300">● Vượng khí</span>
                 <span className="text-emerald-400">● Sinh khí</span>
                 <span className="text-rose-400">● Ngũ hoàng (5)</span>
@@ -573,114 +1360,30 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
 
               <button
                 onClick={() => updateFlyingStar(selectedFS.id, { locked: !selectedFS.locked })}
-                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-200"
+                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#383838] hover:bg-[#464646] border border-[#3f3f3f] text-[12.5px] font-medium text-[#e8eaed]"
               >
-                {selectedFS.locked ? <Lock size={13} className="text-purple-400" /> : <Unlock size={13} />}
+                {selectedFS.locked ? <Lock size={13} className="text-[#c8a2f8]" /> : <Unlock size={13} />}
                 {selectedFS.locked ? 'Đang khóa Cửu Cung' : 'Khóa vị trí Cửu Cung'}
               </button>
             </div>
           );
         })()}
 
-        {selection.length === 0 && (
-          <div className="bg-slate-950/40 border border-slate-800/80 rounded-lg p-2.5 text-[11px] text-slate-400 leading-relaxed space-y-1">
-            <p>• Kéo chuột trên nền trống để <strong className="text-slate-200">quét chọn nhiều đối tượng</strong>.</p>
-            <p>• Nhấn <strong className="text-slate-200">Ctrl+G</strong> để nhóm lại, <strong className="text-slate-200">Ctrl+D</strong> để nhân đôi.</p>
-            <p>• Chọn đối tượng để kéo <strong className="text-slate-200">4 góc (Scale)</strong> và <strong className="text-slate-200">chấm tròn trên đỉnh (Xoay)</strong>.</p>
-          </div>
-        )}
-      </div>
-
-      {/* Snap grid setting */}
-      <div className="pt-3 border-t border-slate-800">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-          Lưới bắt điểm (Snap)
-        </div>
-        <div className="flex gap-1">
-          {[5, 10, 20, 50].map((g) => (
-            <button
-              key={g}
-              onClick={() => setGridSize(g)}
-              className={`flex-1 py-1 rounded text-[11px] font-medium border ${
-                gridSize === g
-                  ? 'bg-sky-500 text-slate-950 border-sky-400'
-                  : 'bg-slate-950/50 text-slate-300 border-slate-700 hover:bg-slate-800'
-              }`}
-            >
-              {formatLength(g, unit)}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Quick Feng Shui layer list */}
-      <div className="pt-3 border-t border-slate-800 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
-            Phong thủy ({floor.compasses.length + floor.flyingStars.length})
-          </span>
-          <div className="flex gap-1">
-            <button onClick={addCompass} className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] hover:bg-amber-500/30">
-              + La Kinh
-            </button>
-            <button onClick={() => addFlyingStar(true)} className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] hover:bg-purple-500/30">
-              + Cửu Cung
-            </button>
-          </div>
-        </div>
-
-        <div className="space-y-1">
-          {floor.compasses.map((c) => (
-            <button
-              key={c.id}
-              onClick={() => usePlanStore.getState().selectSingle({ kind: 'compass', id: c.id }, false)}
-              className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs border text-left ${
-                selectedCompass?.id === c.id
-                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                  : 'bg-slate-950/50 border-slate-800 text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <Compass size={12} className="text-amber-400 shrink-0" />
-                {c.name}
-              </span>
-              <span className="text-[10px] font-mono text-slate-400">{c.rotation}°</span>
-            </button>
-          ))}
-
-          {floor.flyingStars.map((fs) => (
-            <button
-              key={fs.id}
-              onClick={() => usePlanStore.getState().selectSingle({ kind: 'flyingStar', id: fs.id }, false)}
-              className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs border text-left ${
-                selectedFS?.id === fs.id
-                  ? 'bg-purple-500/20 border-purple-400/50 text-purple-200'
-                  : 'bg-slate-950/50 border-slate-800 text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <Grid2X2 size={12} className="text-purple-400 shrink-0" />
-                {fs.name}
-              </span>
-              <span className="text-[10px] font-mono text-slate-400">V{fs.period}·{Math.round(fs.facingDegree)}°</span>
-            </button>
-          ))}
-        </div>
       </div>
 
       {/* Background trace image panel */}
       {project.background && (
-        <div className="pt-3 border-t border-slate-800 space-y-2">
+        <div className="pt-2.5 border-t border-[#3f3f3f] space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-[#d4d4d4]">
               Ảnh nền đồ nét
             </span>
-            <button onClick={() => setBackground(null)} className="text-[11px] text-rose-400 hover:underline">
+            <button onClick={() => setBackground(null)} className="text-[12.5px] text-[#f08080] hover:underline">
               Xóa
             </button>
           </div>
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">
+            <label className="block text-[12.5px] text-[#9a9a9a] mb-1">
               Độ mờ ({Math.round(project.background.opacity * 100)}%)
             </label>
             <input
@@ -690,11 +1393,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false }
               step={0.05}
               value={project.background.opacity}
               onChange={(e) => setBackground({ ...project.background!, opacity: Number(e.target.value) })}
-              className="w-full accent-sky-500"
+              className="w-full accent-[#e8e8e8]"
             />
           </div>
         </div>
       )}
+      </div>
     </aside>
   );
 };

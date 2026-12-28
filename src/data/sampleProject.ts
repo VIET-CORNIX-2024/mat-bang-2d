@@ -4,7 +4,7 @@ import { ProjectData } from '../types';
 export function createSampleProject(): ProjectData {
   return {
     name: 'Nhà phố 5m × 12m (Mẫu)',
-    unit: 'cm',
+    unit: 'm',
     activeFloorId: 'floor_1',
     background: null,
     floors: [
@@ -284,7 +284,7 @@ export function createSampleProject(): ProjectData {
 export function createBlankProject(): ProjectData {
   return {
     name: 'Mặt bằng mới',
-    unit: 'cm',
+    unit: 'm',
     activeFloorId: 'floor_1',
     background: null,
     floors: [

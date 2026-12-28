@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface SmartNumberInputProps {
   value: number;
@@ -13,7 +13,8 @@ interface SmartNumberInputProps {
 
 /**
  * Numeric input that allows clearing the field completely and typing freely
- * without clamping mid-keystroke. Commits on Enter or blur.
+ * without clamping mid-keystroke. Supports mouse wheel and arrow keys to
+ * increment/decrement (Shift = 10x faster, Alt = 0.1x finer).
  */
 export const SmartNumberInput: React.FC<SmartNumberInputProps> = ({
   value,
@@ -32,12 +33,55 @@ export const SmartNumberInput: React.FC<SmartNumberInputProps> = ({
 
   const [draft, setDraft] = useState<string>(formatVal(value));
   const [focused, setFocused] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const latestRef = useRef({ value, draft, min, max, step, precision, onCommit });
+  latestRef.current = { value, draft, min, max, step, precision, onCommit };
 
   useEffect(() => {
     if (!focused) {
       setDraft(formatVal(value));
     }
   }, [value, focused, precision]);
+
+  const applyDelta = (direction: 1 | -1, shiftKey: boolean, altKey: boolean) => {
+    const {
+      value: curVal,
+      draft: curDraft,
+      min: minV,
+      max: maxV,
+      step: propStep,
+      precision: prec,
+      onCommit: commitFn,
+    } = latestRef.current;
+
+    const baseStep =
+      propStep ?? (prec <= 0 ? 1 : prec === 1 ? 0.5 : prec === 2 ? 0.05 : 0.01);
+    const mult = shiftKey ? 10 : altKey ? 0.1 : 1;
+    const parsedDraft = Number(curDraft.replace(',', '.').trim());
+    const base = Number.isFinite(parsedDraft) && curDraft.trim() !== '' ? parsedDraft : curVal;
+    let next = Number((base + direction * baseStep * mult).toFixed(Math.max(prec, 3)));
+    if (minV !== undefined && next < minV) next = minV;
+    if (maxV !== undefined && next > maxV) next = maxV;
+    const rounded = Number(next.toFixed(Math.max(prec, 2)));
+    commitFn(rounded);
+    setDraft(String(Number(rounded.toFixed(prec))));
+  };
+
+  // Non-passive wheel listener so scrolling over the input doesn't scroll the sidebar
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.disabled) return;
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dir: 1 | -1 = e.deltaY < 0 ? 1 : -1;
+      applyDelta(dir, e.shiftKey, e.altKey);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const commit = () => {
     const normalized = draft.replace(',', '.').trim();
@@ -59,12 +103,14 @@ export const SmartNumberInput: React.FC<SmartNumberInputProps> = ({
 
   return (
     <input
+      ref={inputRef}
       type="text"
       inputMode="decimal"
       value={draft}
       placeholder={placeholder}
       step={step}
       className={className}
+      title="Lăn chuột hoặc ↑/↓ để tăng giảm (Shift: nhanh hơn)"
       onFocus={(e) => {
         setFocused(true);
         e.currentTarget.select();
@@ -88,6 +134,12 @@ export const SmartNumberInput: React.FC<SmartNumberInputProps> = ({
         } else if (e.key === 'Escape') {
           setDraft(formatVal(value));
           e.currentTarget.blur();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          applyDelta(1, e.shiftKey, e.altKey);
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          applyDelta(-1, e.shiftKey, e.altKey);
         }
       }}
     />
