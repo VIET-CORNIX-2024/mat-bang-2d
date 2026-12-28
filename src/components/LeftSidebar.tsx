@@ -9,7 +9,6 @@ import {
   ImagePlus,
   Layers,
   Magnet,
-  MoreHorizontal,
   Plus,
   Redo2,
   RotateCcw,
@@ -329,9 +328,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       {/* Top: File Name (Figma style) + overflow menu */}
       <div className="px-3 pt-3 pb-2.5 border-b border-[#3f3f3f] space-y-2.5">
         <div className="flex items-center gap-2 relative" ref={menuRef}>
-          <div className="w-6 h-6 rounded-lg bg-[#e8e8e8] text-[#181818] flex items-center justify-center shrink-0">
-            <Compass size={17} strokeWidth={2.2} />
-          </div>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((o) => !o)}
+            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition ${
+              menuOpen
+                ? 'bg-[#0d99ff] text-white'
+                : 'bg-[#e8e8e8] text-[#181818] hover:opacity-90'
+            }`}
+            title="Menu file & tùy chọn"
+          >
+            <Compass size={16} strokeWidth={2.2} />
+          </button>
           <input
             type="text"
             value={project.name}
@@ -339,27 +347,39 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             className="flex-1 min-w-0 bg-transparent hover:bg-[#383838] focus:bg-[#383838] rounded-md px-1.5 py-1 text-[15px] font-semibold text-[#f5f5f5] outline-none truncate transition"
             title="Đổi tên bản vẽ"
           />
-          <button
-            onClick={() => setMenuOpen((o) => !o)}
-            className="p-1 rounded-md text-[#a8a8a8] hover:text-white hover:bg-[#383838] transition shrink-0"
-            title="Tùy chọn file"
-          >
-            <MoreHorizontal size={16} />
-          </button>
 
           {menuOpen && (
-            <div className="absolute right-0 top-8 z-50 w-52 rounded-xl bg-[#242424] border border-[#444444] p-1.5 shadow-2xl space-y-0.5 text-[13.5px]">
+            <div className="absolute left-0 top-9 z-50 w-56 rounded-xl bg-[#242424] border border-[#444444] p-1.5 shadow-2xl space-y-0.5 text-[13.5px]">
+              <button
+                onClick={() => {
+                  if (confirm('Tạo bản vẽ trắng mới?')) resetBlank();
+                  setMenuOpen(false);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[#e5e5e5] hover:bg-[#383838] font-medium"
+              >
+                <FilePlus2 size={16} /> Tạo bản trắng
+              </button>
+              <button
+                onClick={() => {
+                  resetSample();
+                  setMenuOpen(false);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[#e5e5e5] hover:bg-[#383838]"
+              >
+                <RotateCcw size={16} /> Nạp bản mẫu
+              </button>
+              <div className="my-1 border-t border-[#3a3a3a]" />
               <button onClick={handleSaveJson} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[#e5e5e5] hover:bg-[#383838]">
-                <Save size={17} /> Lưu file (.json)
+                <Save size={16} /> Lưu file (.json)
               </button>
               <button onClick={() => fileInputRef.current?.click()} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[#e5e5e5] hover:bg-[#383838]">
-                <FolderOpen size={17} /> Mở file (.json)
+                <FolderOpen size={16} /> Mở file (.json)
               </button>
               <button onClick={handleExportPng} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[#e5e5e5] hover:bg-[#383838]">
-                <Download size={17} /> Xuất ảnh PNG
+                <Download size={16} /> Xuất ảnh PNG
               </button>
               <button onClick={() => bgInputRef.current?.click()} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[#e5e5e5] hover:bg-[#383838]">
-                <ImagePlus size={17} /> Chèn ảnh nền đồ nét
+                <ImagePlus size={16} /> Chèn ảnh nền đồ nét
               </button>
               <div className="my-1 border-t border-[#3a3a3a]" />
               <button
@@ -399,25 +419,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <span>Bắt điểm lưới</span>
                 <input type="checkbox" checked={snapToGrid} onChange={toggleSnapToGrid} className="accent-[#e8e8e8]" />
               </label>
-              <div className="my-1 border-t border-[#3a3a3a]" />
-              <button
-                onClick={() => {
-                  resetSample();
-                  setMenuOpen(false);
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[#e5e5e5] hover:bg-[#383838]"
-              >
-                <RotateCcw size={17} /> Nạp bản mẫu
-              </button>
-              <button
-                onClick={() => {
-                  if (confirm('Tạo bản vẽ trắng mới?')) resetBlank();
-                  setMenuOpen(false);
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[#e5e5e5] hover:bg-[#383838]"
-              >
-                <FilePlus2 size={17} /> Tạo bản trắng
-              </button>
             </div>
           )}
         </div>

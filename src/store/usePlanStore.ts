@@ -154,7 +154,7 @@ function loadInitialProject(): ProjectData {
   } catch {
     // ignore storage errors
   }
-  return createSampleProject();
+  return createBlankProject();
 }
 
 function saveToStorage(project: ProjectData) {
