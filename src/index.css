@@ -162,10 +162,16 @@ html.light-theme [class*="hover:bg-[#404040]"]:hover { background-color: #e8e8e8
 html.light-theme [class*="text-[#f5f5f5]"],
 html.light-theme [class*="text-[#f0f0f0]"],
 html.light-theme [class*="text-[#f0f2f5]"],
+html.light-theme [class*="text-[#f1f5f9]"],
 html.light-theme [class*="text-[#e8eaed]"],
 html.light-theme [class*="text-[#e8e8e8]"],
 html.light-theme [class*="text-[#e5e5e5]"] {
   color: #1e1e1e !important;
+}
+html.light-theme textarea {
+  color: #1e1e1e !important;
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  border-color: #0d99ff !important;
 }
 html.light-theme [class*="text-[#e0e0e0]"],
 html.light-theme [class*="text-[#d4d4d4]"],

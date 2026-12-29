@@ -63,9 +63,6 @@ export const FloatingToolbar: React.FC = () => {
   const furnitureStyle = usePlanStore((s) => s.furnitureStyle);
   const setFurnitureStyle = usePlanStore((s) => s.setFurnitureStyle);
   const camera = usePlanStore((s) => s.camera);
-  const floor = usePlanStore(
-    (s) => s.project.floors.find((f) => f.id === s.project.activeFloorId) || s.project.floors[0]
-  );
 
   const setTool = usePlanStore((s) => s.setTool);
   const setAreaShape = usePlanStore((s) => s.setAreaShape);
@@ -75,7 +72,6 @@ export const FloatingToolbar: React.FC = () => {
   const addFurnitureFromCatalog = usePlanStore((s) => s.addFurnitureFromCatalog);
   const addCompass = usePlanStore((s) => s.addCompass);
   const addFlyingStar = usePlanStore((s) => s.addFlyingStar);
-  const selectSingle = usePlanStore((s) => s.selectSingle);
 
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
@@ -553,60 +549,20 @@ export const FloatingToolbar: React.FC = () => {
               className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#333333] hover:bg-[#404040] border border-[#444444] text-[13.5px] text-[#f0f0f0] font-medium transition"
             >
               <Compass size={17} className="text-[#d4d4d4]" />
-              <span className="flex-1 text-left">Thêm La Kinh 24 sơn hướng</span>
+              <span className="flex-1 text-left">La Kinh</span>
               <Plus size={14} className="text-[#999]" />
             </button>
             <button
               onClick={() => {
-                addFlyingStar(true);
+                addFlyingStar(false);
                 setOpenMenu('none');
               }}
               className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#333333] hover:bg-[#404040] border border-[#444444] text-[13.5px] text-[#f0f0f0] font-medium transition"
             >
               <Grid2X2 size={17} className="text-[#d4d4d4]" />
-              <span className="flex-1 text-left">Thêm Cửu Cung Phi Tinh</span>
+              <span className="flex-1 text-left">Cửu Cung</span>
               <Plus size={14} className="text-[#999]" />
             </button>
-
-            {(floor.compasses.length > 0 || floor.flyingStars.length > 0) && (
-              <div className="pt-2 mt-1 border-t border-[#3a3a3a] space-y-1 max-h-40 overflow-y-auto">
-                <div className="px-1 text-[11.5px] font-medium uppercase tracking-wider text-[#8a8a8a]">
-                  Trên tầng hiện tại
-                </div>
-                {floor.compasses.map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => {
-                      selectSingle({ kind: 'compass', id: c.id }, false);
-                      setOpenMenu('none');
-                    }}
-                    className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg bg-[#2c2c2c] hover:bg-[#383838] text-[12.5px] text-[#e0e0e0]"
-                  >
-                    <span className="flex items-center gap-1.5 truncate">
-                      <Compass size={12} className="text-[#a8a8a8]" /> {c.name}
-                    </span>
-                    <span className="font-mono text-[11.5px] text-[#888]">{c.rotation}°</span>
-                  </button>
-                ))}
-                {floor.flyingStars.map((fs) => (
-                  <button
-                    key={fs.id}
-                    onClick={() => {
-                      selectSingle({ kind: 'flyingStar', id: fs.id }, false);
-                      setOpenMenu('none');
-                    }}
-                    className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg bg-[#2c2c2c] hover:bg-[#383838] text-[12.5px] text-[#e0e0e0]"
-                  >
-                    <span className="flex items-center gap-1.5 truncate">
-                      <Grid2X2 size={12} className="text-[#a8a8a8]" /> {fs.name}
-                    </span>
-                    <span className="font-mono text-[11.5px] text-[#888]">
-                      V{fs.period}·{Math.round(fs.facingDegree)}°
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -767,7 +723,7 @@ export const FloatingToolbar: React.FC = () => {
         <button
           onClick={() => toggleMenu('compass')}
           className={`${btnBase} w-11 ${openMenu === 'compass' ? btnActive : btnIdle}`}
-          title="La Kinh & Cửu Cung Phi Tinh"
+          title="La Kinh & Cửu Cung"
         >
           <Compass size={21} />
         </button>

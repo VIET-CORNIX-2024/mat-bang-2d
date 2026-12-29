@@ -8,6 +8,7 @@ interface SmartNumberInputProps {
   precision?: number;
   className?: string;
   placeholder?: string;
+  title?: string;
   onCommit: (nextValue: number) => void;
 }
 
@@ -24,6 +25,7 @@ export const SmartNumberInput: React.FC<SmartNumberInputProps> = ({
   precision = 2,
   className,
   placeholder,
+  title,
   onCommit,
 }) => {
   const formatVal = (v: number) => {
@@ -110,7 +112,7 @@ export const SmartNumberInput: React.FC<SmartNumberInputProps> = ({
       placeholder={placeholder}
       step={step}
       className={className}
-      title="Lăn chuột hoặc ↑/↓ để tăng giảm (Shift: nhanh hơn)"
+      title={title}
       onFocus={(e) => {
         setFocused(true);
         e.currentTarget.select();

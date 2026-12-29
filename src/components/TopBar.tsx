@@ -35,7 +35,7 @@ export const TopBar: React.FC<TopBarProps> = ({ canvasRef }) => {
   const pastCount = usePlanStore((s) => s.past.length);
   const futureCount = usePlanStore((s) => s.future.length);
   const camera = usePlanStore((s) => s.camera);
-  const snapToGrid = usePlanStore((s) => s.snapToGrid);
+  const smartGuides = usePlanStore((s) => s.smartGuides);
   const orthoMode = usePlanStore((s) => s.orthoMode);
   const showDimensions = usePlanStore((s) => s.showDimensions);
   const showUnderlay = usePlanStore((s) => s.showUnderlay);
@@ -45,7 +45,7 @@ export const TopBar: React.FC<TopBarProps> = ({ canvasRef }) => {
   const undo = usePlanStore((s) => s.undo);
   const redo = usePlanStore((s) => s.redo);
   const setCamera = usePlanStore((s) => s.setCamera);
-  const toggleSnapToGrid = usePlanStore((s) => s.toggleSnapToGrid);
+  const toggleSmartGuides = usePlanStore((s) => s.toggleSmartGuides);
   const toggleOrthoMode = usePlanStore((s) => s.toggleOrthoMode);
   const toggleDimensions = usePlanStore((s) => s.toggleDimensions);
   const toggleUnderlay = usePlanStore((s) => s.toggleUnderlay);
@@ -187,16 +187,16 @@ export const TopBar: React.FC<TopBarProps> = ({ canvasRef }) => {
         {/* Desktop-only expanded toggles */}
         <div className="hidden lg:flex items-center gap-1">
           <button
-            onClick={toggleSnapToGrid}
+            onClick={toggleSmartGuides}
             className={`flex items-center gap-1 px-2 py-1 rounded-[2px] text-[11px] font-medium border transition ${
-              snapToGrid
+              smartGuides
                 ? 'bg-[#3d7bbf]/45 border-[#5fa8ff] text-white'
                 : 'bg-[#2f3640] border-[#4e5868] text-[#cfd4dc] hover:bg-[#495567]'
             }`}
-            title="Bắt điểm theo lưới (Snap)"
+            title="Smart Guides — bắt cạnh & tâm tự động"
           >
             <Magnet size={13} />
-            <span className="hidden xl:inline">Snap</span>
+            <span className="hidden xl:inline">Smart</span>
           </button>
 
           <button
@@ -312,12 +312,12 @@ export const TopBar: React.FC<TopBarProps> = ({ canvasRef }) => {
           <div className="lg:hidden absolute right-2 top-12 z-50 w-64 rounded-[2px] bg-[#2f3640] border border-[#555f6e] shadow-2xl p-2 space-y-1.5">
             <div className="grid grid-cols-2 gap-1 pb-2 border-b border-[#4e5868]">
               <button
-                onClick={toggleSnapToGrid}
+                onClick={toggleSmartGuides}
                 className={`flex items-center justify-center gap-1.5 py-1.5 rounded-[2px] text-xs font-medium border ${
-                  snapToGrid ? 'bg-[#3d7bbf]/45 border-[#5fa8ff] text-white' : 'bg-[#252b34] border-[#4e5868] text-[#cfd4dc]'
+                  smartGuides ? 'bg-[#3d7bbf]/45 border-[#5fa8ff] text-white' : 'bg-[#252b34] border-[#4e5868] text-[#cfd4dc]'
                 }`}
               >
-                <Magnet size={13} /> Snap
+                <Magnet size={13} /> Smart Guides
               </button>
               <button
                 onClick={toggleOrthoMode}

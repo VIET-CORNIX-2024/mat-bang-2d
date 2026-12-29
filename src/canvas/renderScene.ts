@@ -6,12 +6,14 @@ import {
   FloorPlanLayer,
   FlyingStarGrid,
   FurnitureItem,
+  ImageItem,
   MeasureLine,
   Opening,
   Point,
   SectionItem,
   Selection,
   SelectionItem,
+  SmartGuide,
   SnapResult,
   Unit,
   Wall,
@@ -30,8 +32,25 @@ import {
   pointInEllipse,
   pointInPolygon,
 } from '../utils/geometry';
-import { DIRECTIONS_8, ELEMENT_COLORS, MOUNTAINS_24 } from '../data/fengshui';
-import { calculateFlyingStars, getStarColor } from '../data/flyingStars';
+import {
+  DIRECTIONS_8,
+  ELEMENT_COLORS,
+  HEXAGRAMS_64,
+  MOUNTAINS_24,
+  THUY_PHAP_PHASES,
+  TRUONG_SINH_START_DEG,
+  getAnnualAfflictions,
+  getBearingInfo,
+  getCanChiYear,
+  getSolarYear,
+  normalizeAngle,
+} from '../data/fengshui';
+import {
+  FRONT_SIDE_LABELS,
+  calculateFlyingStars,
+  getAnnualStarChart,
+  getStarColor,
+} from '../data/flyingStars';
 
 export interface RenderOptions {
   width: number;
@@ -52,7 +71,7 @@ export interface RenderOptions {
   } | null;
   selection: Selection;
   showDimensions: boolean;
-  gridSize: number;
+  gridSize?: number;
   furnitureStyle?: 'colored' | 'stroke';
   renderStyle?: 'autocad' | 'realistic';
   hideSections?: boolean;
@@ -65,6 +84,7 @@ export interface RenderOptions {
   previewAngle?: { vx: number; vy: number; x1: number; y1: number; x2?: number; y2?: number } | null;
   hoverOpening?: { wall: Wall; t: number; width: number; type: Opening['type'] } | null;
   snapPoint?: SnapResult | null;
+  smartGuides?: SmartGuide[];
   hoveredWallId?: string | null;
   marqueeRect?: { x1: number; y1: number; x2: number; y2: number } | null;
   altMeasure?: { source: BBox; target: BBox } | null;
@@ -89,6 +109,64 @@ export function screenToWorld(sx: number, sy: number, cam: Camera, width: number
 
 function isLightCanvas(): boolean {
   return typeof document !== 'undefined' && document.documentElement.classList.contains('light-theme');
+}
+
+function isColorLight(color: string): boolean {
+  const c = (color || '').trim();
+  let r = 255;
+  let g = 255;
+  let b = 255;
+  if (c.startsWith('#')) {
+    const hex = c.slice(1);
+    if (hex.length === 3) {
+      r = parseInt(hex[0] + hex[0], 16);
+      g = parseInt(hex[1] + hex[1], 16);
+      b = parseInt(hex[2] + hex[2], 16);
+    } else if (hex.length >= 6) {
+      r = parseInt(hex.slice(0, 2), 16);
+      g = parseInt(hex.slice(2, 4), 16);
+      b = parseInt(hex.slice(4, 6), 16);
+    }
+  } else {
+    return false;
+  }
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return false;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62;
+}
+
+function pointInsideLightSection(pt: Point, sections: SectionItem[] | undefined): boolean {
+  if (!sections || sections.length === 0) return false;
+  for (const s of sections) {
+    if (
+      s.opacity >= 0.4 &&
+      isColorLight(s.color) &&
+      pt.x >= s.x &&
+      pt.x <= s.x + s.width &&
+      pt.y >= s.y &&
+      pt.y <= s.y + s.height
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Detect if a canvas point lies on a light surface (light Section, light AreaZone, or Realistic 2D room floor). */
+function isPointOnLightSurface(pt: Point, floor: FloorPlanLayer, isRealistic: boolean): boolean {
+  if (pointInsideLightSection(pt, floor.sections)) return true;
+  const areas = floor.areas || [];
+  for (let i = areas.length - 1; i >= 0; i--) {
+    const ar = areas[i];
+    const inside =
+      ar.shape === 'ellipse'
+        ? pointInEllipse(pt, ar.cx, ar.cy, ar.rx, ar.ry)
+        : pointInPolygon(pt, ar.points);
+    if (!inside) continue;
+    // In Realistic 2D mode, room floors are rendered with bright stone/tile/wood materials
+    if (isRealistic) return true;
+    if (ar.opacity >= 0.35 && isColorLight(ar.color)) return true;
+  }
+  return false;
 }
 
 export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) {
@@ -128,7 +206,7 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
   ctx.strokeStyle = 'rgba(235, 240, 245, 0.65)';
   ctx.strokeRect(-4 / camera.zoom, -4 / camera.zoom, 8 / camera.zoom, 8 / camera.zoom);
 
-  // Optional background image for tracing
+  // Optional background image for tracing (legacy single background)
   if (opts.background && opts.background.visible && opts.background.img.complete) {
     ctx.save();
     ctx.globalAlpha = opts.background.opacity;
@@ -140,6 +218,12 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
       opts.background.height
     );
     ctx.restore();
+  }
+
+  // Interactive multi-image layer (draggable & resizable reference/overlay images)
+  for (const im of floor.images || []) {
+    const selected = isSelected(selection, 'image', im.id);
+    drawImageItem(ctx, im, selected, camera.zoom, selection.length === 1);
   }
 
   // Optional lower floor underlay (ghost)
@@ -164,6 +248,7 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
   // Sections (Figma-like export/grouping frames drawn behind everything else)
   if (!opts.hideSections) {
     for (const sec of floor.sections || []) {
+      if (sec.hidden) continue;
       const selected = isSelected(selection, 'section', sec.id);
       drawSection(ctx, sec, selected, camera.zoom, selection.length === 1);
     }
@@ -173,7 +258,10 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
 
   // Area zones (drawn behind furniture & walls so floorplan stays crisp)
   for (const zone of floor.areas || []) {
+    if (zone.hidden) continue;
     const selected = isSelected(selection, 'area', zone.id);
+    const zCenter = getAreaZoneCentroid(zone);
+    const overLightSection = !opts.hideSections && pointInsideLightSection(zCenter, floor.sections);
     drawAreaZone(
       ctx,
       zone,
@@ -182,14 +270,18 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
       selection.length === 1,
       opts.areaEditMode || 'scale',
       selected && selection.length === 1 ? opts.selectedAreaVertices || [] : [],
-      isRealistic
+      isRealistic,
+      overLightSection
     );
   }
 
   // Furniture
   const furnStyle = opts.furnitureStyle || 'colored';
   for (const item of floor.furniture) {
+    if (item.hidden) continue;
     const selected = isSelected(selection, 'furniture', item.id);
+    ctx.save();
+    if (typeof item.opacity === 'number' && item.opacity < 1) ctx.globalAlpha *= item.opacity;
     drawFurniture(
       ctx,
       item,
@@ -200,12 +292,14 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
       furnStyle,
       isRealistic
     );
+    ctx.restore();
   }
 
   // Walls (render grouped/united walls in 2 passes so corners join seamlessly without internal seams!)
   const ungroupedWalls: Wall[] = [];
   const wallGroups = new Map<string, Wall[]>();
   for (const wall of floor.walls) {
+    if (wall.hidden) continue;
     if (wall.groupId) {
       if (!wallGroups.has(wall.groupId)) wallGroups.set(wall.groupId, []);
       wallGroups.get(wall.groupId)!.push(wall);
@@ -221,7 +315,10 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
       selection.length >= 2 &&
       opts.keyObject?.kind === 'wall' &&
       opts.keyObject.id === wall.id;
+    ctx.save();
+    if (typeof wall.opacity === 'number' && wall.opacity < 1) ctx.globalAlpha *= wall.opacity;
     drawWall(ctx, wall, selected, hovered, camera.zoom, selection.length === 1, isKey, isRealistic);
+    ctx.restore();
   }
 
   for (const [, gWalls] of wallGroups) {
@@ -240,10 +337,14 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
 
   // Openings
   for (const opening of floor.openings) {
+    if (opening.hidden) continue;
     const wall = floor.walls.find((w) => w.id === opening.wallId);
     if (!wall) continue;
     const selected = isSelected(selection, 'opening', opening.id);
+    ctx.save();
+    if (typeof opening.opacity === 'number' && opening.opacity < 1) ctx.globalAlpha *= opening.opacity;
     drawOpening(ctx, wall, opening, selected, camera.zoom, false);
+    ctx.restore();
   }
 
   if (opts.hoverOpening) {
@@ -268,19 +369,30 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
 
   // Manual measure lines (AutoCAD linear dimension style — SOLID line with draggable offset)
   for (const m of floor.measures) {
+    if (m.hidden) continue;
     const selected = isSelected(selection, 'measure', m.id);
+    ctx.save();
+    if (typeof m.opacity === 'number' && m.opacity < 1) ctx.globalAlpha *= m.opacity;
     drawMeasureLine(ctx, m.x1, m.y1, m.x2, m.y2, unit, camera.zoom, selected, m.offset, selected && selection.length === 1, m.color);
+    ctx.restore();
   }
 
   // Angular measure dimensions (AutoCAD DIMANGULAR style)
   for (const am of floor.angleMeasures || []) {
+    if (am.hidden) continue;
     const selected = isSelected(selection, 'angleMeasure', am.id);
+    ctx.save();
+    if (typeof am.opacity === 'number' && am.opacity < 1) ctx.globalAlpha *= am.opacity;
     drawAngleMeasure(ctx, am, camera.zoom, selected, false);
+    ctx.restore();
   }
 
   // Text labels
   for (const label of floor.labels) {
+    if (label.hidden) continue;
     const selected = isSelected(selection, 'label', label.id);
+    ctx.save();
+    if (typeof label.opacity === 'number' && label.opacity < 1) ctx.globalAlpha *= label.opacity;
     drawLabel(
       ctx,
       label.x,
@@ -293,18 +405,23 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
       label.boxWidth,
       label.boxHeight
     );
+    ctx.restore();
   }
 
   // Cửu Cung Phi Tinh (Flying Stars 3×3 grids)
   for (const fs of floor.flyingStars) {
+    if (fs.hidden) continue;
     const selected = isSelected(selection, 'flyingStar', fs.id);
-    drawFlyingStarGrid(ctx, fs, selected, camera.zoom, selection.length === 1);
+    const fsLight = isLight || isPointOnLightSurface({ x: fs.x, y: fs.y }, floor, isRealistic);
+    drawFlyingStarGrid(ctx, fs, selected, camera.zoom, selection.length === 1, fsLight, isRealistic, isLight);
   }
 
   // Multiple La Kinh Compasses
   for (const c of floor.compasses) {
+    if (c.hidden) continue;
     const selected = isSelected(selection, 'compass', c.id);
-    drawCompass(ctx, c, selected, camera.zoom, selection.length === 1);
+    const cLight = isLight || isPointOnLightSurface({ x: c.x, y: c.y }, floor, isRealistic);
+    drawCompass(ctx, c, selected, camera.zoom, selection.length === 1, cLight, isRealistic, isLight);
   }
 
   // Previews
@@ -369,7 +486,7 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
       const areaM2 = (rw * rh) / 10000;
       ctx.save();
       ctx.font = `600 ${12 / camera.zoom}px Consolas, "Segoe UI", sans-serif`;
-      ctx.fillStyle = 'rgba(235, 240, 245, 0.85)';
+      ctx.fillStyle = isLight ? '#1e1e1e' : 'rgba(235, 240, 245, 0.9)';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(`${areaM2.toFixed(2)} m²`, minX + rw / 2, minY + rh / 2);
@@ -413,7 +530,7 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
       const areaCm2 = shape === 'ellipse' ? Math.PI * (rw / 2) * (rh / 2) : rw * rh;
       ctx.save();
       ctx.font = `600 ${12 / camera.zoom}px Consolas, "Segoe UI", sans-serif`;
-      ctx.fillStyle = '#e8eaed';
+      ctx.fillStyle = isLight ? '#1e1e1e' : '#e8eaed';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(`${(areaCm2 / 10000).toFixed(2)} m²`, minX + rw / 2, minY + rh / 2);
@@ -490,6 +607,82 @@ export function renderScene(ctx: CanvasRenderingContext2D, opts: RenderOptions) 
     ctx.restore();
   }
 
+  // Multi-select group transform bounding box with 8 resize handles (for 2+ areas, walls, or rooms!)
+  const canGroupTransform =
+    selection.length >= 2 && selection.every((s) => s.kind === 'area' || s.kind === 'wall');
+  if (canGroupTransform) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const sel of selection) {
+      if (sel.kind === 'area') {
+        const z = (floor.areas || []).find((a) => a.id === sel.id);
+        if (!z) continue;
+        const b = getAreaZoneBBox(z);
+        minX = Math.min(minX, b.minX);
+        minY = Math.min(minY, b.minY);
+        maxX = Math.max(maxX, b.maxX);
+        maxY = Math.max(maxY, b.maxY);
+      } else if (sel.kind === 'wall') {
+        const w = floor.walls.find((x) => x.id === sel.id);
+        if (!w) continue;
+        minX = Math.min(minX, w.x1, w.x2);
+        minY = Math.min(minY, w.y1, w.y2);
+        maxX = Math.max(maxX, w.x1, w.x2);
+        maxY = Math.max(maxY, w.y1, w.y2);
+      }
+    }
+    if (Number.isFinite(minX)) {
+      const midX = (minX + maxX) / 2;
+      const midY = (minY + maxY) / 2;
+      const hs = 5 / camera.zoom;
+      ctx.save();
+      ctx.strokeStyle = isLight ? '#0d99ff' : '#38bdf8';
+      ctx.lineWidth = 1.6 / camera.zoom;
+      ctx.strokeRect(minX, minY, maxX - minX, maxY - minY);
+      const handles: Point[] = [
+        { x: minX, y: minY },
+        { x: midX, y: minY },
+        { x: maxX, y: minY },
+        { x: maxX, y: midY },
+        { x: maxX, y: maxY },
+        { x: midX, y: maxY },
+        { x: minX, y: midY },
+        { x: minX, y: maxY },
+      ];
+      for (const h of handles) {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = isLight ? '#0b87e3' : '#0078d7';
+        ctx.lineWidth = 1.6 / camera.zoom;
+        ctx.fillRect(h.x - hs, h.y - hs, hs * 2, hs * 2);
+        ctx.strokeRect(h.x - hs, h.y - hs, hs * 2, hs * 2);
+      }
+      ctx.restore();
+    }
+  }
+
+  // Illustrator-style Smart Guides lines
+  if (opts.smartGuides && opts.smartGuides.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = '#ff2d87';
+    ctx.lineWidth = 1 / camera.zoom;
+    ctx.setLineDash([4 / camera.zoom, 3 / camera.zoom]);
+    for (const g of opts.smartGuides) {
+      ctx.beginPath();
+      if (g.axis === 'x') {
+        ctx.moveTo(g.pos, g.from);
+        ctx.lineTo(g.pos, g.to);
+      } else {
+        ctx.moveTo(g.from, g.pos);
+        ctx.lineTo(g.to, g.pos);
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   // AutoCAD OSNAP markers with distinct geometric symbol + tooltip label
   if (opts.snapPoint) {
     drawOsnapMarker(ctx, opts.snapPoint, camera.zoom);
@@ -555,7 +748,7 @@ function drawGrid(ctx: CanvasRenderingContext2D, width: number, height: number, 
 
   const majorStartX = Math.floor(topLeft.x / majorCm) * majorCm;
   const majorStartY = Math.floor(topLeft.y / majorCm) * majorCm;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.strokeStyle = isLight ? 'rgba(0, 0, 0, 0.11)' : 'rgba(255, 255, 255, 0.1)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = majorStartX; x <= botRight.x; x += majorCm) {
@@ -2524,7 +2717,8 @@ function drawAreaZone(
   showHandles: boolean,
   areaEditMode: 'scale' | 'points' = 'scale',
   selectedVertices: number[] = [],
-  isRealistic = false
+  isRealistic = false,
+  forceLightBg = false
 ) {
   const areaM2 = getAreaZoneAreaM2(zone);
   const center = getAreaZoneCentroid(zone);
@@ -2615,13 +2809,30 @@ function drawAreaZone(
   }
 
   // Border
+  const lightCanvas = isLightCanvas();
   ctx.globalAlpha = 1;
-  ctx.strokeStyle = selected ? '#00d4ff' : isRealistic ? 'rgba(90, 92, 95, 0.45)' : zone.color;
-  ctx.lineWidth = (selected ? 2 : 1.15) / zoom;
+  ctx.strokeStyle = selected
+    ? lightCanvas
+      ? '#0d99ff'
+      : '#00d4ff'
+    : isRealistic
+      ? 'rgba(90, 92, 95, 0.45)'
+      : zone.color;
+  ctx.lineWidth = (selected ? (lightCanvas ? 2.4 : 2.1) : 1.15) / zoom;
   if (selected && areaEditMode === 'points') ctx.setLineDash([6 / zoom, 4 / zoom]);
   buildPath();
   ctx.stroke();
   ctx.setLineDash([]);
+
+  // Subtle inner tint ring when selected in light mode so multi-select stands out immediately
+  if (selected && lightCanvas) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(13, 153, 255, 0.25)';
+    ctx.lineWidth = 6 / zoom;
+    buildPath();
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Room Name + Area (m²) centered
   const nameSize = 14 / zoom;
@@ -2629,17 +2840,21 @@ function drawAreaZone(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const lightZone = isLightCanvas() || isRealistic;
+  const lightZone = lightCanvas || isRealistic || forceLightBg;
   ctx.font = `700 ${nameSize}px "Segoe UI", Tahoma, sans-serif`;
-  ctx.fillStyle = lightZone ? 'rgba(255,255,255,0.85)' : '#0f1419';
-  ctx.fillText(zone.name, center.x + 0.8 / zoom, center.y - areaSize * 0.65 + 0.8 / zoom);
+  if (!lightZone) {
+    ctx.fillStyle = '#0f1419';
+    ctx.fillText(zone.name, center.x + 0.8 / zoom, center.y - areaSize * 0.65 + 0.8 / zoom);
+  }
   ctx.fillStyle = lightZone ? '#1e1e1e' : '#f8fafc';
   ctx.fillText(zone.name, center.x, center.y - areaSize * 0.65);
 
   ctx.font = `600 ${areaSize}px Consolas, "Segoe UI", sans-serif`;
   const areaText = `${areaM2.toFixed(2)} m²`;
-  ctx.fillStyle = lightZone ? 'rgba(255,255,255,0.85)' : '#0f1419';
-  ctx.fillText(areaText, center.x + 0.8 / zoom, center.y + nameSize * 0.55 + 0.8 / zoom);
+  if (!lightZone) {
+    ctx.fillStyle = '#0f1419';
+    ctx.fillText(areaText, center.x + 0.8 / zoom, center.y + nameSize * 0.55 + 0.8 / zoom);
+  }
   ctx.fillStyle = lightZone ? '#334155' : '#e2e8f0';
   ctx.fillText(areaText, center.x, center.y + nameSize * 0.55);
 
@@ -2807,9 +3022,11 @@ function drawLabel(
     }
     lines.forEach((ln, idx) => {
       const ly = y + idx * lineHeight;
-      ctx.fillStyle = 'rgba(20, 26, 33, 0.8)';
-      ctx.fillText(ln, x + 0.8, ly + 0.8);
-      ctx.fillStyle = selected ? '#7dd3fc' : color;
+      if (!isLightCanvas()) {
+        ctx.fillStyle = 'rgba(20, 26, 33, 0.8)';
+        ctx.fillText(ln, x + 0.8, ly + 0.8);
+      }
+      ctx.fillStyle = selected ? (isLightCanvas() ? '#0284c7' : '#7dd3fc') : color;
       ctx.fillText(ln, x, ly);
     });
     ctx.restore();
@@ -2824,7 +3041,7 @@ function drawLabel(
   const maxW = Math.max(40, ...lines.map((ln) => ctx.measureText(ln).width));
   const totalH = lines.length * lineHeight;
   if (selected) {
-    ctx.strokeStyle = '#00d4ff';
+    ctx.strokeStyle = isLightCanvas() ? '#0d99ff' : '#00d4ff';
     ctx.lineWidth = 1.4 / zoom;
     ctx.setLineDash([4 / zoom, 3 / zoom]);
     ctx.strokeRect(x - maxW / 2 - 8, y - totalH / 2 - 4, maxW + 16, totalH + 8);
@@ -2833,112 +3050,364 @@ function drawLabel(
   const startY = y - ((lines.length - 1) * lineHeight) / 2;
   lines.forEach((ln, idx) => {
     const ly = startY + idx * lineHeight;
-    ctx.fillStyle = 'rgba(20, 26, 33, 0.8)';
-    ctx.fillText(ln, x + 1, ly + 1);
-    ctx.fillStyle = selected ? '#00d4ff' : color;
+    if (!isLightCanvas()) {
+      ctx.fillStyle = 'rgba(20, 26, 33, 0.8)';
+      ctx.fillText(ln, x + 1, ly + 1);
+    }
+    ctx.fillStyle = selected ? (isLightCanvas() ? '#0284c7' : '#00d4ff') : color;
     ctx.fillText(ln, x, ly);
   });
   ctx.restore();
 }
 
 /**
- * Cửu Cung Phi Tinh (Huyền Không Phi Tinh 3×3 Grid) scaled to fit ANY house footprint!
+ * Cửu Cung Phi Tinh (Huyền Không Phi Tinh) — supports 3 modes:
+ * - 'grid-9': classic 3×3 Lo Shu rectangle grid
+ * - 'sector-8': 8 Bagua radial sectors (45° each) + central square
+ * - 'sector-24': 8 Bagua sectors + 24 mountain subdivisions (15° each)
  */
 function drawFlyingStarGrid(
   ctx: CanvasRenderingContext2D,
   fs: FlyingStarGrid,
   selected: boolean,
   zoom: number,
-  showHandles: boolean
+  showHandles: boolean,
+  isLight = false,
+  isRealistic = false,
+  appIsLight = isLight
 ) {
   const { x, y, width, height, rotation, opacity, period, facingDegree } = fs;
+  const displayMode = fs.displayMode ?? 'grid-9';
+  const showStars = fs.showStars !== false;
+  const showAnnualStars = Boolean(fs.showAnnualStars);
+  const showAnnualSha = Boolean(fs.showAnnualSha);
+  const solarYear = fs.solarYear ?? getSolarYear();
+
   const hw = width / 2;
   const hd = height / 2;
   const cellW = width / 3;
   const cellH = height / 3;
+  const maxR = Math.min(hw, hd);
 
   const data = calculateFlyingStars(period, facingDegree);
+  const annualChart = showAnnualStars ? getAnnualStarChart(solarYear) : null;
+  const afflictions = showAnnualSha ? getAnnualAfflictions(solarYear) : null;
+
+  // Dedicated Violet/Indigo Feng Shui Overlay palette (pops clearly over monochrome walls/furniture!)
+  const selColor = '#0d99ff';
+  const lineMain = selected ? selColor : isLight ? '#6d28d9' : '#a78bfa';
+  const lineSub = isLight ? 'rgba(109, 40, 217, 0.45)' : 'rgba(167, 139, 250, 0.42)';
+  const backdropFill = isRealistic
+    ? isLight ? 'rgba(245, 243, 255, 0.22)' : 'rgba(46, 16, 101, 0.18)'
+    : 'transparent';
+  const textInk = isLight ? '#5b21b6' : '#ddd6fe';
+  const textMuted = isLight ? 'rgba(91, 33, 182, 0.85)' : 'rgba(196, 181, 253, 0.85)';
+  const haloColor = isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(20, 20, 24, 0.88)';
+  const drawHaloText = (txt: string, tx: number, ty: number) => {
+    ctx.save();
+    ctx.strokeStyle = haloColor;
+    ctx.lineWidth = 3.2 / zoom;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(txt, tx, ty);
+    ctx.fillText(txt, tx, ty);
+    ctx.restore();
+  };
+  const starCol = (star: number) => {
+    if (star === 5) return isLight ? '#dc2626' : '#f87171';
+    if (star === 2) return isLight ? '#c2410c' : '#fb923c';
+    if (star === period) return isLight ? '#b45309' : '#fbbf24';
+    if (star === (period % 9) + 1) return isLight ? '#15803d' : '#4ade80';
+    return isLight ? '#6d28d9' : '#c4b5fd';
+  };
 
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate((rotation * Math.PI) / 180);
   ctx.globalAlpha = opacity;
 
-  // Translucent backdrop
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
-  ctx.fillRect(-hw, -hd, width, height);
+  // Background fill (transparent in AutoCAD mode for true blueprint clarity)
+  if (backdropFill !== 'transparent') {
+    ctx.fillStyle = backdropFill;
+    ctx.fillRect(-hw, -hd, width, height);
+  }
 
-  // Outer border & 3x3 internal grid lines
-  ctx.strokeStyle = selected ? '#38bdf8' : 'rgba(167, 139, 250, 0.85)';
-  ctx.lineWidth = (selected ? 2.4 : 1.8) / zoom;
+  // Outer frame (crisp CAD solid/fine stroke)
+  ctx.strokeStyle = lineMain;
+  ctx.lineWidth = (selected ? 1.8 : 1.0) / zoom;
   ctx.strokeRect(-hw, -hd, width, height);
 
-  ctx.lineWidth = 1.2 / zoom;
-  ctx.beginPath();
-  for (let i = 1; i <= 2; i++) {
-    ctx.moveTo(-hw + cellW * i, -hd);
-    ctx.lineTo(-hw + cellW * i, hd);
-    ctx.moveTo(-hw, -hd + cellH * i);
-    ctx.lineTo(hw, -hd + cellH * i);
+  // Optional Annual Afflictions overlay (pie sectors clipped to grid rect)
+  if (afflictions) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-hw, -hd, width, height);
+    ctx.clip();
+    const clipR = Math.hypot(hw, hd) * 1.05;
+    for (const sec of afflictions.sectors) {
+      const startRad = ((sec.centerDeg - sec.spanDeg / 2 - 90) * Math.PI) / 180;
+      const endRad = ((sec.centerDeg + sec.spanDeg / 2 - 90) * Math.PI) / 180;
+      ctx.fillStyle = sec.fillRgba;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, clipR, startRad, endRad);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
-  ctx.stroke();
 
-  // Draw stars in each of the 9 palaces
-  const baseFont = Math.max(10, Math.min(cellW, cellH) * 0.24);
-  for (const p of data.palaces) {
-    const cx = -hw + p.col * cellW + cellW / 2;
-    const cy = -hd + p.row * cellH + cellH / 2;
+  const baseFont = Math.max(10, Math.min(cellW, cellH) * 0.23);
 
-    // Highlight palace subtly if it contains Current Period star
-    if (p.facing === period || p.mountain === period) {
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.08)';
-      ctx.fillRect(-hw + p.col * cellW + 1, -hd + p.row * cellH + 1, cellW - 2, cellH - 2);
+  if (displayMode === 'grid-9') {
+    // 3x3 internal grid lines
+    ctx.strokeStyle = lineSub;
+    ctx.lineWidth = 1.0 / zoom;
+    ctx.beginPath();
+    for (let i = 1; i <= 2; i++) {
+      ctx.moveTo(-hw + cellW * i, -hd);
+      ctx.lineTo(-hw + cellW * i, hd);
+      ctx.moveTo(-hw, -hd + cellH * i);
+      ctx.lineTo(hw, -hd + cellH * i);
+    }
+    ctx.stroke();
+
+    // Draw stars in each of the 9 palaces
+    for (const p of data.palaces) {
+      const cx = -hw + p.col * cellW + cellW / 2;
+      const cy = -hd + p.row * cellH + cellH / 2;
+
+      // Subtle tint for Current Period star (only in Realistic mode)
+      if (isRealistic && showStars && (p.facing === period || p.mountain === period)) {
+        ctx.fillStyle = isLight ? 'rgba(217, 119, 6, 0.08)' : 'rgba(251, 191, 36, 0.07)';
+        ctx.fillRect(-hw + p.col * cellW + 1, -hd + p.row * cellH + 1, cellW - 2, cellH - 2);
+      }
+
+      // Palace name & direction at bottom
+      ctx.font = `600 ${Math.max(8, baseFont * 0.42)}px "Segoe UI", Tahoma, sans-serif`;
+      ctx.fillStyle = textMuted;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(`${p.dirLabel} · ${p.name}`, cx, cy + cellH * 0.44);
+
+      if (showStars) {
+        // Vận Tinh (Period Star) — center
+        ctx.font = `700 ${baseFont * 1.1}px Consolas, "Segoe UI", sans-serif`;
+        ctx.fillStyle = starCol(p.period);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        drawHaloText(String(p.period), cx, cy + cellH * 0.05);
+
+        // Sơn Tinh (Mountain Star) — top-left
+        ctx.font = `700 ${baseFont * 0.8}px Consolas, "Segoe UI", sans-serif`;
+        ctx.fillStyle = starCol(p.mountain);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        drawHaloText(`S${p.mountain}`, -hw + p.col * cellW + cellW * 0.08, -hd + p.row * cellH + cellH * 0.08);
+
+        // Hướng Tinh (Facing/Water Star) — top-right
+        ctx.fillStyle = starCol(p.facing);
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        drawHaloText(`H${p.facing}`, -hw + (p.col + 1) * cellW - cellW * 0.08, -hd + p.row * cellH + cellH * 0.08);
+      }
+
+      if (annualChart) {
+        const annStar = annualChart[p.loShu];
+        ctx.font = `700 ${Math.max(8, baseFont * 0.44)}px Consolas, "Segoe UI", sans-serif`;
+        ctx.fillStyle = annStar === 5 ? '#dc2626' : isLight ? '#0284c7' : '#38bdf8';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`N${annStar}`, cx, cy + cellH * 0.28);
+      }
+    }
+  } else {
+    // Radial sector modes: 'sector-8' (8 Bagua) and 'sector-24' (8 Bagua + 24 Mountains)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-hw, -hd, width, height);
+    ctx.clip();
+    const rayR = Math.hypot(hw, hd) * 1.1;
+
+    // 24 Mountain subdivisions (fine dashed)
+    if (displayMode === 'sector-24') {
+      ctx.strokeStyle = lineSub;
+      ctx.lineWidth = 0.8 / zoom;
+      ctx.setLineDash([4 / zoom, 4 / zoom]);
+      ctx.beginPath();
+      for (const m of MOUNTAINS_24) {
+        const rad = ((m.degree - 7.5 - 90) * Math.PI) / 180;
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(rad) * rayR, Math.sin(rad) * rayR);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
-    // Palace name & direction at bottom
-    ctx.font = `600 ${Math.max(8, baseFont * 0.45)}px "Segoe UI", Tahoma, sans-serif`;
-    ctx.fillStyle = 'rgba(232, 234, 237, 0.85)';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText(`${p.dirLabel} · ${p.name}`, cx, cy + cellH * 0.44);
+    // 8 Bagua sector boundaries
+    ctx.strokeStyle = lineMain;
+    ctx.lineWidth = 1.1 / zoom;
+    ctx.beginPath();
+    for (const d of DIRECTIONS_8) {
+      const rad = ((d.degree - 22.5 - 90) * Math.PI) / 180;
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(rad) * rayR, Math.sin(rad) * rayR);
+    }
+    ctx.stroke();
 
-    // Vận Tinh (Period Star) — center
-    ctx.font = `700 ${baseFont * 1.15}px Consolas, "Segoe UI", sans-serif`;
-    ctx.fillStyle = getStarColor(p.period, period);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(p.period), cx, cy + cellH * 0.05);
+    // Inner circle for Trung Cung
+    const innerR = Math.max(26, maxR * 0.26);
+    ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(30, 30, 30, 0.72)';
+    ctx.strokeStyle = lineMain;
+    ctx.lineWidth = 1.1 / zoom;
+    ctx.beginPath();
+    ctx.arc(0, 0, innerR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
 
-    // Sơn Tinh (Mountain Star) — top-left
-    ctx.font = `700 ${baseFont * 0.85}px Consolas, "Segoe UI", sans-serif`;
-    ctx.fillStyle = getStarColor(p.mountain, period);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(`S${p.mountain}`, -hw + p.col * cellW + cellW * 0.09, -hd + p.row * cellH + cellH * 0.08);
+    // Trung cung stars
+    const centerPalace = data.palaces.find((p) => p.loShu === 5);
+    if (centerPalace) {
+      if (showStars) {
+        ctx.font = `700 ${Math.max(10, baseFont * 0.82)}px Consolas, "Segoe UI", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = starCol(centerPalace.period);
+        ctx.fillText(String(centerPalace.period), 0, -innerR * 0.1);
+        ctx.font = `700 ${Math.max(8, baseFont * 0.54)}px Consolas, "Segoe UI", sans-serif`;
+        ctx.fillStyle = starCol(centerPalace.mountain);
+        ctx.fillText(`S${centerPalace.mountain}`, -innerR * 0.42, -innerR * 0.45);
+        ctx.fillStyle = starCol(centerPalace.facing);
+        ctx.fillText(`H${centerPalace.facing}`, innerR * 0.42, -innerR * 0.45);
+      }
+      ctx.font = `600 ${Math.max(7, baseFont * 0.35)}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = textMuted;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(annualChart ? `TT · N${annualChart[5]}` : 'Trung cung', 0, innerR * 0.78);
+    }
 
-    // Hướng Tinh (Facing/Water Star) — top-right
-    ctx.fillStyle = getStarColor(p.facing, period);
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'top';
-    ctx.fillText(`H${p.facing}`, -hw + (p.col + 1) * cellW - cellW * 0.09, -hd + p.row * cellH + cellH * 0.08);
+    // Draw each of the 8 radial Bagua sectors
+    const labelR = Math.max(innerR + 22, maxR * 0.66);
+    for (const d of DIRECTIONS_8) {
+      const p = data.palaces.find((pl) => pl.loShu === d.loShu);
+      if (!p) continue;
+      const rad = ((d.degree - 90) * Math.PI) / 180;
+      const sx = Math.cos(rad) * labelR;
+      const sy = Math.sin(rad) * labelR;
+
+      ctx.font = `600 ${Math.max(8, baseFont * 0.4)}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = textInk;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${d.symbol} ${d.trigram} (${d.code})`, sx, sy + baseFont * 0.62);
+
+      if (showStars) {
+        ctx.font = `700 ${Math.max(10, baseFont * 0.78)}px Consolas, "Segoe UI", sans-serif`;
+        ctx.fillStyle = starCol(p.period);
+        ctx.fillText(String(p.period), sx, sy + baseFont * 0.08);
+        ctx.font = `700 ${Math.max(8, baseFont * 0.54)}px Consolas, "Segoe UI", sans-serif`;
+        ctx.fillStyle = starCol(p.mountain);
+        ctx.fillText(`S${p.mountain}`, sx - baseFont * 0.9, sy - baseFont * 0.42);
+        ctx.fillStyle = starCol(p.facing);
+        ctx.fillText(`H${p.facing}`, sx + baseFont * 0.9, sy - baseFont * 0.42);
+      }
+
+      if (annualChart) {
+        const annStar = annualChart[p.loShu];
+        ctx.font = `700 ${Math.max(7.5, baseFont * 0.4)}px Consolas, sans-serif`;
+        ctx.fillStyle = annStar === 5 ? '#dc2626' : isLight ? '#0284c7' : '#38bdf8';
+        ctx.fillText(`N${annStar}`, sx, sy + baseFont * 1.15);
+      }
+    }
+
+    // 24 mountain names near outer edge
+    if (displayMode === 'sector-24') {
+      const mR = maxR * 0.92;
+      ctx.font = `600 ${Math.max(8, baseFont * 0.36)}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const m of MOUNTAINS_24) {
+        const rad = ((m.degree - 90) * Math.PI) / 180;
+        ctx.fillStyle = isRealistic ? ELEMENT_COLORS[m.element] : textInk;
+        ctx.fillText(m.name, Math.cos(rad) * mR, Math.sin(rad) * mR);
+      }
+    }
+    ctx.restore();
   }
 
-  // Title banner at top edge
-  const title = `Vận ${data.period} · Tọa ${data.sitting.name} – Hướng ${data.facing.name} (${Math.round(facingDegree)}°)`;
-  ctx.globalAlpha = 0.95;
-  drawPillText(ctx, 0, -hd - 18 / zoom, title, 'rgba(88, 28, 135, 0.92)', '#f5f3ff', zoom);
+  // Bare technical title text above frame (use appIsLight since it sits above the frame)
+  const modeTag = displayMode === 'grid-9' ? '9 CUNG' : displayMode === 'sector-8' ? '8 CUNG' : '8 CUNG + 24 SƠN';
+  const title = `VẬN ${data.period} (${modeTag})  |  TỌA ${data.sitting.name.toUpperCase()} – HƯỚNG ${data.facing.name.toUpperCase()} (${Math.round(facingDegree)}°)`;
+  ctx.font = `600 ${11 / zoom}px Consolas, "Courier New", monospace`;
+  ctx.fillStyle = appIsLight ? '#111827' : '#e4e4e7';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText(title, 0, -hd - 8 / zoom);
 
-  // Center drag point
-  ctx.fillStyle = '#c084fc';
+  // Crisp AutoCAD crosshair + small square pickbox at center
+  const ch = 9 / zoom;
+  const sq = 2.8 / zoom;
+  ctx.strokeStyle = selected ? selColor : '#dc2626';
+  ctx.lineWidth = 1.0 / zoom;
   ctx.beginPath();
-  ctx.arc(0, 0, 5 / zoom, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.moveTo(-ch, 0);
+  ctx.lineTo(ch, 0);
+  ctx.moveTo(0, -ch);
+  ctx.lineTo(0, ch);
+  ctx.stroke();
+  ctx.strokeRect(-sq, -sq, sq * 2, sq * 2);
 
   if (selected) {
-    drawSelectionBoxWithHandles(ctx, width, height, zoom, showHandles && !fs.locked, '#c084fc');
+    drawSelectionBoxWithHandles(ctx, width, height, zoom, showHandles && !fs.locked, selColor);
   }
 
   ctx.restore();
+}
+
+function drawTrigramGlyph(
+  ctx: CanvasRenderingContext2D,
+  lines: [boolean, boolean, boolean],
+  size: number,
+  color: string
+) {
+  const lineW = size;
+  const lineH = Math.max(1.2, size * 0.14);
+  const gap = size * 0.24;
+  ctx.fillStyle = color;
+  // lines are [bottom, mid, top]
+  for (let i = 0; i < 3; i++) {
+    const y = (1 - i) * gap - lineH / 2;
+    if (lines[i]) {
+      ctx.fillRect(-lineW / 2, y, lineW, lineH);
+    } else {
+      const seg = lineW * 0.42;
+      ctx.fillRect(-lineW / 2, y, seg, lineH);
+      ctx.fillRect(lineW / 2 - seg, y, seg, lineH);
+    }
+  }
+}
+
+function drawHexagramGlyph(
+  ctx: CanvasRenderingContext2D,
+  bits: number,
+  size: number,
+  color: string
+) {
+  const lineW = size;
+  const lineH = Math.max(0.8, size * 0.085);
+  const step = size * 0.135;
+  ctx.fillStyle = color;
+  for (let i = 0; i < 6; i++) {
+    const yang = Boolean((bits >> i) & 1);
+    const y = (2.5 - i) * step - lineH / 2;
+    if (yang) {
+      ctx.fillRect(-lineW / 2, y, lineW, lineH);
+    } else {
+      const seg = lineW * 0.41;
+      ctx.fillRect(-lineW / 2, y, seg, lineH);
+      ctx.fillRect(lineW / 2 - seg, y, seg, lineH);
+    }
+  }
 }
 
 function drawCompass(
@@ -2946,9 +3415,26 @@ function drawCompass(
   compass: CompassItem,
   selected: boolean,
   zoom: number,
-  showHandles: boolean
+  showHandles: boolean,
+  isLight = false,
+  isRealistic = false,
+  appIsLight = isLight
 ) {
   const { x, y, radius, rotation, opacity, show24Mountains, showBagua, showDegrees, showRays } = compass;
+  const preset = compass.preset ?? '24-son';
+  const showAnnualSha = Boolean(compass.showAnnualSha);
+  const solarYear = compass.solarYear ?? getSolarYear();
+
+  // Dedicated Bronze/Amber Feng Shui Compass palette (pops clearly over monochrome walls/furniture!)
+  const selColor = '#0d99ff';
+  const ringStyle = selected ? selColor : isLight ? '#b45309' : '#f59e0b';
+  const ringSub = isLight ? 'rgba(180, 83, 9, 0.48)' : 'rgba(245, 158, 11, 0.45)';
+  const rayStroke = isLight ? 'rgba(180, 83, 9, 0.36)' : 'rgba(245, 158, 11, 0.32)';
+  const discFill = isRealistic
+    ? isLight ? 'rgba(255, 251, 235, 0.28)' : 'rgba(120, 53, 15, 0.14)'
+    : 'transparent';
+  const textInk = isLight ? '#92400e' : '#fcd34d';
+  const textAccent = isLight ? '#78350f' : '#fde68a';
 
   ctx.save();
   ctx.translate(x, y);
@@ -2956,77 +3442,84 @@ function drawCompass(
   ctx.globalAlpha = opacity;
 
   const rOuter = radius;
-  const r24 = radius * 0.86;
-  const rBagua = radius * 0.68;
-  const rInner = radius * 0.48;
+  const rInner = radius * 0.36;
 
+  // Rays (8 directions)
   if (showRays) {
+    const rayScale = compass.rayLengthScale ?? 1.42;
     ctx.save();
     for (let i = 0; i < 8; i++) {
       const angle = ((i * 45 - 90 - 22.5) * Math.PI) / 180;
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
-      ctx.lineWidth = 1.2 / zoom;
-      ctx.setLineDash([6 / zoom, 6 / zoom]);
+      ctx.strokeStyle = rayStroke;
+      ctx.lineWidth = 1.0 / zoom;
+      ctx.setLineDash([6 / zoom, 5 / zoom]);
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(angle) * rOuter * 1.45, Math.sin(angle) * rOuter * 1.45);
+      ctx.lineTo(Math.cos(angle) * rOuter * rayScale, Math.sin(angle) * rOuter * rayScale);
       ctx.stroke();
     }
     ctx.setLineDash([]);
     ctx.restore();
   }
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
-  ctx.beginPath();
-  ctx.arc(0, 0, rOuter, 0, Math.PI * 2);
-  ctx.fill();
-
-  const ringStyle = selected ? '#38bdf8' : 'rgba(251, 191, 36, 0.85)';
-  ctx.strokeStyle = ringStyle;
-  ctx.lineWidth = (selected ? 2.5 : 1.8) / zoom;
-  ctx.beginPath();
-  ctx.arc(0, 0, rOuter, 0, Math.PI * 2);
-  ctx.stroke();
-
-  if (show24Mountains) {
-    ctx.lineWidth = 1.2 / zoom;
+  // Disc backdrop (only in Realistic mode — pure transparent wireframe in AutoCAD mode)
+  if (discFill !== 'transparent') {
+    ctx.fillStyle = discFill;
     ctx.beginPath();
-    ctx.arc(0, 0, r24, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  if (showBagua) {
-    ctx.lineWidth = 1.2 / zoom;
-    ctx.beginPath();
-    ctx.arc(0, 0, rBagua, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.arc(0, 0, rOuter, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
-  ctx.beginPath();
-  ctx.arc(0, 0, rInner, 0, Math.PI * 2);
-  ctx.stroke();
+  // Optional Sát của năm translucent wedges
+  const afflictions = showAnnualSha ? getAnnualAfflictions(solarYear) : null;
+  if (afflictions) {
+    for (const sec of afflictions.sectors) {
+      const startRad = ((sec.centerDeg - sec.spanDeg / 2 - 90) * Math.PI) / 180;
+      const endRad = ((sec.centerDeg + sec.spanDeg / 2 - 90) * Math.PI) / 180;
+      ctx.fillStyle = sec.fillRgba;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, rOuter * 0.99, startRad, endRad);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
 
+  const drawCircle = (r: number, lw = 1.0, stroke = ringStyle) => {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lw / zoom;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+
+  // Outer border
+  drawCircle(rOuter, selected ? 2.2 : 1.5, ringStyle);
+
+  // Degree ring ticks (shared across all presets)
+  const rDegInner = rOuter * 0.89;
   if (showDegrees) {
+    drawCircle(rDegInner, 0.9, ringSub);
     for (let deg = 0; deg < 360; deg += 5) {
       const rad = ((deg - 90) * Math.PI) / 180;
       const isMajor = deg % 45 === 0;
       const isMid = deg % 15 === 0;
-      const tickLen = isMajor ? 14 : isMid ? 9 : 5;
-      ctx.strokeStyle = deg === 0 ? '#ef4444' : isMajor ? '#fbbf24' : 'rgba(226,232,240,0.45)';
-      ctx.lineWidth = (isMajor ? 1.8 : 1) / zoom;
+      const tickLen = (isMajor ? 14 : isMid ? 9 : 5) / zoom;
+      ctx.strokeStyle = deg === 0 ? '#dc2626' : isMajor ? ringStyle : ringSub;
+      ctx.lineWidth = (isMajor ? 1.5 : 0.9) / zoom;
       ctx.beginPath();
       ctx.moveTo(Math.cos(rad) * rOuter, Math.sin(rad) * rOuter);
       ctx.lineTo(Math.cos(rad) * (rOuter - tickLen), Math.sin(rad) * (rOuter - tickLen));
       ctx.stroke();
 
-      if (deg % 45 === 0) {
+      if (deg % 30 === 0) {
         const tx = Math.cos(rad) * (rOuter + 18 / zoom);
         const ty = Math.sin(rad) * (rOuter + 18 / zoom);
         ctx.save();
         ctx.translate(tx, ty);
         ctx.rotate(rad + Math.PI / 2);
-        ctx.font = `700 ${11 / zoom}px Consolas, "Segoe UI", sans-serif`;
-        ctx.fillStyle = deg === 0 ? '#f87171' : '#fde68a';
+        ctx.font = `700 ${10.5 / zoom}px Consolas, "Segoe UI", sans-serif`;
+        ctx.fillStyle = deg === 0 ? '#dc2626' : textAccent;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(`${deg}°`, 0, 0);
@@ -3035,73 +3528,293 @@ function drawCompass(
     }
   }
 
-  if (show24Mountains) {
+  // Proportional font sizing helper based on band height AND sector chord width (no hard large floor!)
+  const ringFont = (rOut: number, rIn: number, count: number, hFactor = 0.44, wFactor = 0.3) => {
+    const rMid = (rOut + rIn) / 2;
+    const band = Math.max(1, rOut - rIn);
+    const chord = 2 * rMid * Math.sin(Math.PI / count);
+    return Math.max(1.5, Math.min(band * hFactor, chord * wFactor));
+  };
+
+  // High-contrast theme-aware accent colors (never pale yellow/pastel on white!)
+  const colBlue = isLight ? '#0369a1' : '#7dd3fc';
+  const colRed = isLight ? '#b91c1c' : '#fca5a5';
+  const colGreen = isLight ? '#15803d' : '#86efac';
+  const colAmber = isLight ? '#a16207' : '#fde047';
+
+  // Helper to draw a 24-mountain ring with optional angular shift (e.g. ±7.5° for Tam Hợp)
+  const drawMountainRing = (
+    rOut: number,
+    rIn: number,
+    shiftDeg = 0,
+    textColorOverride?: string,
+    lineColor = ringSub
+  ) => {
+    drawCircle(rOut, 1.0, ringSub);
+    drawCircle(rIn, 1.0, ringSub);
+    const rMid = (rOut + rIn) / 2;
+    const fSize = ringFont(rOut, rIn, 24, 0.46, 0.28);
     for (const m of MOUNTAINS_24) {
-      const radCenter = ((m.degree - 90) * Math.PI) / 180;
-      const radLine = ((m.degree - 7.5 - 90) * Math.PI) / 180;
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.32)';
-      ctx.lineWidth = 1 / zoom;
+      const deg = m.degree + shiftDeg;
+      const radCenter = ((deg - 90) * Math.PI) / 180;
+      const radLine = ((deg - 7.5 - 90) * Math.PI) / 180;
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 0.8 / zoom;
       ctx.beginPath();
-      ctx.moveTo(Math.cos(radLine) * rBagua, Math.sin(radLine) * rBagua);
-      ctx.lineTo(Math.cos(radLine) * r24, Math.sin(radLine) * r24);
+      ctx.moveTo(Math.cos(radLine) * rIn, Math.sin(radLine) * rIn);
+      ctx.lineTo(Math.cos(radLine) * rOut, Math.sin(radLine) * rOut);
       ctx.stroke();
 
-      const rMid = (rBagua + r24) / 2;
       ctx.save();
       ctx.translate(Math.cos(radCenter) * rMid, Math.sin(radCenter) * rMid);
       ctx.rotate(radCenter + Math.PI / 2);
-      ctx.font = `700 ${Math.max(11, Math.min(18, radius * 0.055))}px "Segoe UI", Tahoma, sans-serif`;
-      ctx.fillStyle = ELEMENT_COLORS[m.element];
+      ctx.font = `700 ${fSize}px "Segoe UI", Tahoma, sans-serif`;
+      ctx.fillStyle =
+        textColorOverride ||
+        (isRealistic
+          ? isLight
+            ? m.element === 'Thủy'
+              ? colBlue
+              : m.element === 'Mộc'
+                ? colGreen
+                : m.element === 'Hỏa'
+                  ? colRed
+                  : m.element === 'Thổ'
+                    ? colAmber
+                    : '#334155'
+            : ELEMENT_COLORS[m.element]
+          : textInk);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(m.name, 0, 0);
       ctx.restore();
     }
-  }
+  };
 
-  if (showBagua) {
+  // Helper to draw 8 Bagua ring
+  const drawBaguaRing = (rOut: number, rIn: number, showKiepSat = false, showGlyph = false) => {
+    drawCircle(rOut, 1.0, ringSub);
+    drawCircle(rIn, 1.0, ringSub);
+    const rMid = (rOut + rIn) / 2;
+    const band = Math.max(1, rOut - rIn);
+    const fMain = ringFont(rOut, rIn, 8, 0.25, 0.22);
+    const fSub = ringFont(rOut, rIn, 8, 0.19, 0.17);
     for (const d of DIRECTIONS_8) {
       const radCenter = ((d.degree - 90) * Math.PI) / 180;
       const radLine = ((d.degree - 22.5 - 90) * Math.PI) / 180;
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
-      ctx.lineWidth = 1.2 / zoom;
+      ctx.strokeStyle = ringSub;
+      ctx.lineWidth = 0.9 / zoom;
       ctx.beginPath();
-      ctx.moveTo(Math.cos(radLine) * rInner, Math.sin(radLine) * rInner);
-      ctx.lineTo(Math.cos(radLine) * rBagua, Math.sin(radLine) * rBagua);
+      ctx.moveTo(Math.cos(radLine) * rIn, Math.sin(radLine) * rIn);
+      ctx.lineTo(Math.cos(radLine) * rOut, Math.sin(radLine) * rOut);
       ctx.stroke();
 
-      const rMid = (rInner + rBagua) / 2;
       ctx.save();
       ctx.translate(Math.cos(radCenter) * rMid, Math.sin(radCenter) * rMid);
       ctx.rotate(radCenter + Math.PI / 2);
-      ctx.fillStyle = d.code === 'B' ? '#38bdf8' : d.code === 'N' ? '#f87171' : '#fef08a';
-      ctx.font = `700 ${Math.max(12, Math.min(20, radius * 0.06))}px "Segoe UI", Tahoma, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`${d.symbol} ${d.trigram}`, 0, -radius * 0.03);
-      ctx.font = `600 ${Math.max(9, Math.min(13, radius * 0.038))}px "Segoe UI", Tahoma, sans-serif`;
-      ctx.fillStyle = 'rgba(241,245,249,0.9)';
-      ctx.fillText(d.name, 0, radius * 0.035);
+      const col = isRealistic
+        ? d.code === 'B'
+          ? colBlue
+          : d.code === 'N'
+            ? '#dc2626'
+            : textAccent
+        : d.code === 'B'
+          ? colBlue
+          : d.code === 'N'
+            ? '#dc2626'
+            : textInk;
+      if (showGlyph) {
+        drawTrigramGlyph(ctx, d.lines, Math.max(3, band * 0.3), col);
+        ctx.font = `700 ${fMain}px "Segoe UI", sans-serif`;
+        ctx.fillStyle = col;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${d.trigram} ${d.loShu}`, 0, band * 0.28);
+      } else {
+        ctx.fillStyle = col;
+        ctx.font = `700 ${fMain}px "Segoe UI", Tahoma, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${d.symbol} ${d.trigram} ${d.loShu}`, 0, -band * 0.16);
+        ctx.font = `600 ${fSub}px "Segoe UI", Tahoma, sans-serif`;
+        ctx.fillStyle = showKiepSat ? '#dc2626' : isLight ? 'rgba(30,41,59,0.78)' : 'rgba(241,245,249,0.86)';
+        ctx.fillText(showKiepSat ? d.kiepSat : d.name, 0, band * 0.2);
+      }
       ctx.restore();
     }
+  };
+
+  // Preset-specific concentric rings
+  const topR = showDegrees ? rDegInner : rOuter;
+  if (preset === '24-son') {
+    const r24In = show24Mountains ? topR * 0.78 : topR;
+    if (show24Mountains) drawMountainRing(topR, r24In, 0);
+    if (showBagua) drawBaguaRing(r24In, rInner);
+  } else if (preset === 'dai-quai') {
+    const rHexName = topR * 0.88;
+    const rHexGlyph = topR * 0.78;
+    const rHexVan = topR * 0.69;
+    const r24In = topR * 0.56;
+    drawCircle(rHexName, 0.9, ringSub);
+    drawCircle(rHexGlyph, 0.9, ringSub);
+    drawCircle(rHexVan, 0.9, ringSub);
+    const step = 360 / 64;
+    const fHexName = ringFont(topR, rHexName, 64, 0.34, 0.42);
+    const fHexVan = ringFont(rHexGlyph, rHexVan, 64, 0.4, 0.46);
+    const gSize = Math.max(2.5, (rHexName - rHexGlyph) * 0.56);
+    for (let i = 0; i < 64; i++) {
+      const hx = HEXAGRAMS_64[i];
+      const deg = i * step;
+      const rad = ((deg - 90) * Math.PI) / 180;
+      const radLine = ((deg - step / 2 - 90) * Math.PI) / 180;
+      ctx.strokeStyle = ringSub;
+      ctx.lineWidth = 0.6 / zoom;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(radLine) * rHexVan, Math.sin(radLine) * rHexVan);
+      ctx.lineTo(Math.cos(radLine) * topR, Math.sin(radLine) * topR);
+      ctx.stroke();
+
+      // Name
+      ctx.save();
+      ctx.translate(Math.cos(rad) * ((topR + rHexName) / 2), Math.sin(rad) * ((topR + rHexName) / 2));
+      ctx.rotate(rad + Math.PI / 2);
+      ctx.font = `600 ${fHexName}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = hx.group === 'T' ? colBlue : hx.group === 'Đ' ? colGreen : hx.group === 'N' ? colAmber : colRed;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(hx.name, 0, 0);
+      ctx.restore();
+
+      // 6-line glyph
+      ctx.save();
+      ctx.translate(Math.cos(rad) * ((rHexName + rHexGlyph) / 2), Math.sin(rad) * ((rHexName + rHexGlyph) / 2));
+      ctx.rotate(rad + Math.PI / 2);
+      drawHexagramGlyph(ctx, hx.bits, gSize, textInk);
+      ctx.restore();
+
+      // Vận & Group
+      ctx.save();
+      ctx.translate(Math.cos(rad) * ((rHexGlyph + rHexVan) / 2), Math.sin(rad) * ((rHexGlyph + rHexVan) / 2));
+      ctx.rotate(rad + Math.PI / 2);
+      ctx.font = `700 ${fHexVan}px Consolas, sans-serif`;
+      ctx.fillStyle = colAmber;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${hx.van}${hx.group}`, 0, 0);
+      ctx.restore();
+    }
+    if (show24Mountains) drawMountainRing(rHexVan, r24In, 0);
+    if (showBagua) drawBaguaRing(r24In, rInner);
+  } else if (preset === 'tam-hop') {
+    const rThienIn = topR * 0.87;
+    const rNhanIn = topR * 0.74;
+    const rDiaIn = topR * 0.61;
+    if (show24Mountains) {
+      drawMountainRing(topR, rThienIn, 7.5, colRed, isLight ? 'rgba(185, 28, 28, 0.35)' : 'rgba(248, 113, 113, 0.35)');
+      drawMountainRing(rThienIn, rNhanIn, -7.5, colBlue, isLight ? 'rgba(3, 105, 161, 0.35)' : 'rgba(56, 189, 248, 0.35)');
+      drawMountainRing(rNhanIn, rDiaIn, 0);
+    }
+    if (showBagua) drawBaguaRing(rDiaIn, rInner, true, false);
+  } else if (preset === 'luc-phap') {
+    const r24OutIn = topR * 0.86;
+    const rNumIn = topR * 0.75;
+    const r24InIn = topR * 0.61;
+    if (show24Mountains) drawMountainRing(topR, r24OutIn, 0);
+    // Pairing numbers 1..9 & T/N/Đ
+    drawCircle(rNumIn, 0.9, ringSub);
+    const rNumMid = (r24OutIn + rNumIn) / 2;
+    const fNum = ringFont(r24OutIn, rNumIn, 24, 0.44, 0.32);
+    const pairs = ['1', '8', '3', '4', '9', '2', '7', '6'];
+    const labels = ['Đ', 'T', 'N'];
+    for (let i = 0; i < 24; i++) {
+      const m = MOUNTAINS_24[i];
+      const rad = ((m.degree - 90) * Math.PI) / 180;
+      ctx.save();
+      ctx.translate(Math.cos(rad) * rNumMid, Math.sin(rad) * rNumMid);
+      ctx.rotate(rad + Math.PI / 2);
+      ctx.font = `700 ${fNum}px Consolas, sans-serif`;
+      ctx.fillStyle = i % 2 === 0 ? colBlue : colRed;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${pairs[Math.floor(i / 3)]}${labels[i % 3]}`, 0, 0);
+      ctx.restore();
+    }
+    if (show24Mountains) drawMountainRing(rNumIn, r24InIn, 0, isRealistic ? colAmber : textInk);
+    if (showBagua) drawBaguaRing(r24InIn, rInner, false, true);
+  } else if (preset.startsWith('truong-sinh-')) {
+    const cfg = TRUONG_SINH_START_DEG[preset as keyof typeof TRUONG_SINH_START_DEG];
+    const r24In = topR * 0.83;
+    const rTsIn = topR * 0.64;
+    if (show24Mountains) drawMountainRing(topR, r24In, 0);
+    // 12 Trường Sinh ring
+    drawCircle(rTsIn, 0.9, ringSub);
+    const rTsMid = (r24In + rTsIn) / 2;
+    const fPhase = ringFont(r24In, rTsIn, 12, 0.28, 0.16);
+    for (let i = 0; i < 12; i++) {
+      const deg = normalizeAngle(cfg.startDeg + i * 30);
+      const rad = ((deg - 90) * Math.PI) / 180;
+      const radLine = ((deg - 15 - 90) * Math.PI) / 180;
+      ctx.strokeStyle = ringSub;
+      ctx.lineWidth = 0.8 / zoom;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(radLine) * rTsIn, Math.sin(radLine) * rTsIn);
+      ctx.lineTo(Math.cos(radLine) * r24In, Math.sin(radLine) * r24In);
+      ctx.stroke();
+
+      const phase = THUY_PHAP_PHASES[i];
+      const isGood = i === 0 || i === 2 || i === 3 || i === 4 || i === 11;
+      ctx.save();
+      ctx.translate(Math.cos(rad) * rTsMid, Math.sin(rad) * rTsMid);
+      ctx.rotate(rad + Math.PI / 2);
+      ctx.font = `700 ${fPhase}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = isGood ? colGreen : phase === 'Mộ' ? colAmber : colRed;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(phase, 0, 0);
+      ctx.restore();
+    }
+    if (showBagua) drawBaguaRing(rTsIn, rInner);
   }
 
-  // North arrow
-  ctx.fillStyle = '#ef4444';
+  // Inner circle
+  drawCircle(rInner, 1.0, ringSub);
+
+  // North arrow inside inner ring
+  ctx.fillStyle = '#dc2626';
   ctx.beginPath();
   ctx.moveTo(0, -rInner * 0.9);
-  ctx.lineTo(-9 / zoom, -rInner * 0.55);
-  ctx.lineTo(9 / zoom, -rInner * 0.55);
+  ctx.lineTo(-8 / zoom, -rInner * 0.52);
+  ctx.lineTo(8 / zoom, -rInner * 0.52);
   ctx.closePath();
   ctx.fill();
 
+  // Subtle preset label inside center disc
+  if (radius * zoom > 90) {
+    ctx.font = `600 ${Math.max(8, 10 / zoom)}px "Segoe UI", sans-serif`;
+    ctx.fillStyle = textAccent;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const centerTag =
+      preset === '24-son'
+        ? '24 SƠN'
+        : preset === 'dai-quai'
+          ? 'ĐẠI QUÁI'
+          : preset === 'tam-hop'
+            ? 'TAM HỢP'
+            : preset === 'luc-phap'
+              ? 'LỤC PHÁP'
+              : TRUONG_SINH_START_DEG[preset as keyof typeof TRUONG_SINH_START_DEG].label.toUpperCase();
+    ctx.fillText(centerTag, 0, rInner * 0.36);
+  }
+
   // Center crosshair
-  ctx.fillStyle = '#fbbf24';
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 1.6 / zoom;
   ctx.beginPath();
   ctx.arc(0, 0, 5 / zoom, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 1.5 / zoom;
+  ctx.stroke();
   ctx.beginPath();
   ctx.moveTo(-16 / zoom, 0);
   ctx.lineTo(16 / zoom, 0);
@@ -3128,6 +3841,30 @@ function drawCompass(
     ctx.stroke();
   }
 
+  ctx.restore();
+
+  // Bare technical Heading/Sitting text (no rounded pill boxes)
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = Math.min(1, opacity + 0.1);
+  const hInfo = getBearingInfo(normalizeAngle(-rotation));
+  const tInfo = getBearingInfo(normalizeAngle(-rotation + 180));
+  const topLabel = `HƯỚNG ${hInfo.mountain.name.toUpperCase()}  ${hInfo.degree.toFixed(1)}°  ${hInfo.direction.name.toUpperCase()}`;
+  const botLabel = `TỌA ${tInfo.mountain.name.toUpperCase()}  ${tInfo.degree.toFixed(1)}°  ${tInfo.direction.name.toUpperCase()}`;
+  const starOuterInk = isLight ? '#111827' : '#e4e4e7';
+  ctx.font = `600 ${11 / zoom}px Consolas, "Courier New", monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillStyle = starOuterInk;
+  ctx.fillText(topLabel, 0, -rOuter - 30 / zoom);
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = appIsLight ? '#111827' : starOuterInk;
+  ctx.fillText(botLabel, 0, rOuter + 30 / zoom);
+  if (showAnnualSha) {
+    const cc = getCanChiYear(solarYear).label.toUpperCase();
+    ctx.fillStyle = '#dc2626';
+    ctx.fillText(`SÁT NĂM ${solarYear} (${cc})`, 0, rOuter + 46 / zoom);
+  }
   ctx.restore();
 }
 
@@ -3181,6 +3918,68 @@ export function getSectionTabRect(
   return { x: sec.x, y: sec.y - h - 4 / zoom, w: estW, h };
 }
 
+const imageCache = new Map<string, HTMLImageElement>();
+
+function getCachedImage(dataUrl: string): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  let el = imageCache.get(dataUrl);
+  if (!el) {
+    el = new Image();
+    el.src = dataUrl;
+    imageCache.set(dataUrl, el);
+  }
+  return el.complete && el.naturalWidth > 0 ? el : null;
+}
+
+function drawImageItem(
+  ctx: CanvasRenderingContext2D,
+  im: ImageItem,
+  selected: boolean,
+  zoom: number,
+  showHandles: boolean
+) {
+  ctx.save();
+  const img = getCachedImage(im.dataUrl);
+  if (img) {
+    ctx.globalAlpha = im.opacity;
+    ctx.drawImage(img, im.x, im.y, im.width, im.height);
+  } else {
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.18)';
+    ctx.fillRect(im.x, im.y, im.width, im.height);
+  }
+  ctx.globalAlpha = 1;
+
+  if (selected) {
+    ctx.strokeStyle = '#0d99ff';
+    ctx.lineWidth = 1.8 / zoom;
+    ctx.strokeRect(im.x, im.y, im.width, im.height);
+
+    if (showHandles && !im.locked) {
+      const hs = 5 / zoom;
+      const midX = im.x + im.width / 2;
+      const midY = im.y + im.height / 2;
+      const handles: Point[] = [
+        { x: im.x, y: im.y },
+        { x: midX, y: im.y },
+        { x: im.x + im.width, y: im.y },
+        { x: im.x + im.width, y: midY },
+        { x: im.x + im.width, y: im.y + im.height },
+        { x: midX, y: im.y + im.height },
+        { x: im.x, y: im.y + im.height },
+        { x: im.x, y: midY },
+      ];
+      for (const h of handles) {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#0b87e3';
+        ctx.lineWidth = 1.6 / zoom;
+        ctx.fillRect(h.x - hs, h.y - hs, hs * 2, hs * 2);
+        ctx.strokeRect(h.x - hs, h.y - hs, hs * 2, hs * 2);
+      }
+    }
+  }
+  ctx.restore();
+}
+
 export function drawSection(
   ctx: CanvasRenderingContext2D,
   sec: SectionItem,
@@ -3198,7 +3997,12 @@ export function drawSection(
   ctx.restore();
 
   // Outer border
-  ctx.strokeStyle = selected ? '#00d4ff' : sec.color;
+  const secIsLight = isColorLight(sec.color);
+  ctx.strokeStyle = selected
+    ? '#00a8e8'
+    : secIsLight
+      ? 'rgba(30, 41, 59, 0.28)'
+      : sec.color;
   ctx.lineWidth = (selected ? 2 : 1.25) / zoom;
   ctx.strokeRect(sec.x, sec.y, sec.width, sec.height);
 
@@ -3217,8 +4021,13 @@ export function drawSection(
   ctx.beginPath();
   ctx.roundRect(tabX, tabY, tabW, tabH, r);
   ctx.fill();
+  if (!selected && secIsLight) {
+    ctx.strokeStyle = 'rgba(30, 41, 59, 0.28)';
+    ctx.lineWidth = 1 / zoom;
+    ctx.stroke();
+  }
 
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = !selected && secIsLight ? '#1e1e1e' : '#ffffff';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillText(sec.name, tabX + padX, tabY + tabH / 2 + 0.5 / zoom);

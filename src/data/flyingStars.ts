@@ -1,5 +1,16 @@
 import { MOUNTAINS_24, normalizeAngle } from './fengshui';
 
+export type FlyingStarDisplayMode = 'grid-9' | 'sector-8' | 'sector-24';
+
+export type FrontSide = 'bottom' | 'top' | 'left' | 'right';
+
+export const FRONT_SIDE_LABELS: Record<FrontSide, string> = {
+  bottom: 'Phía dưới',
+  top: 'Phía trên',
+  left: 'Bên trái',
+  right: 'Bên phải',
+};
+
 export interface PalaceStar {
   /** Lo Shu number 1..9 */
   loShu: number;
@@ -173,4 +184,22 @@ export function getStarColor(star: number, period: number): string {
   if (star === 2) return '#fb923c'; // Orange: Nhị hắc
   if (star === 1 || star === 6 || star === 8) return '#7dd3fc'; // Light blue: Cát tinh
   return '#cbd5e1';
+}
+
+/** Annual center Flying Star (Lưu niên nhập trung: 2024=3, 2025=2, 2026=1, 2027=9...) */
+export function getAnnualStarCenter(solarYear: number): number {
+  return (((2026 - solarYear) % 9) + 9) % 9 + 1;
+}
+
+/** Annual Flying Star chart keyed by Lo Shu palace number (1..9) */
+export function getAnnualStarChart(solarYear: number): Record<number, number> {
+  return flyStars(getAnnualStarCenter(solarYear), true);
+}
+
+/** Clockwise angle offset (degrees) to orient the drawing's front side against true facing */
+export function getFrontSideAngleOffset(frontSide: FrontSide): number {
+  if (frontSide === 'top') return 0;
+  if (frontSide === 'right') return 90;
+  if (frontSide === 'bottom') return 180;
+  return 270;
 }

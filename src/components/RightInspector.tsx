@@ -2,21 +2,22 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BoxSelect,
   Check,
-  Compass,
+  ChevronDown,
   Copy,
   Download,
   Focus,
   FlipHorizontal,
   FlipVertical,
-  Grid2X2,
   Group,
+  Image as ImageIcon,
   LayoutTemplate,
   Lock,
-  Maximize2,
+  Minus,
   Monitor,
   Moon,
   Plus,
   RotateCw,
+  Save,
   Scan,
   Shapes,
   Shrink,
@@ -29,14 +30,14 @@ import {
 } from 'lucide-react';
 import { PlanRenderStyle, ThemeMode, usePlanStore } from '../store/usePlanStore';
 import { dist, formatLength, fromCm, toCm } from '../utils/units';
-import { getBearingInfo, normalizeAngle } from '../data/fengshui';
-import { calculateFlyingStars } from '../data/flyingStars';
+import { normalizeAngle } from '../data/fengshui';
 import { computeAngleDeg, getAreaZoneBBox } from '../utils/geometry';
 import { OpeningType, SectionItem, WallFillStyle } from '../types';
 import { renderScene } from '../canvas/renderScene';
 import { SmartNumberInput } from './SmartNumberInput';
 import { AlignPathfinderPanel } from './AlignPathfinderPanel';
 import { FillPanel } from './FillPanel';
+import { AppearancePanel } from './AppearancePanel';
 
 const WallStyleIcon: React.FC<{ styleId: WallFillStyle }> = ({ styleId }) => {
   if (styleId === 'solid') {
@@ -123,24 +124,30 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
   const updateSection = usePlanStore((s) => s.updateSection);
   const deleteSection = usePlanStore((s) => s.deleteSection);
   const resizeSectionToFit = usePlanStore((s) => s.resizeSectionToFit);
+  const updateImage = usePlanStore((s) => s.updateImage);
+  const deleteImage = usePlanStore((s) => s.deleteImage);
   const themeMode = usePlanStore((s) => s.themeMode);
   const setThemeMode = usePlanStore((s) => s.setThemeMode);
   const renderStyle = usePlanStore((s) => s.renderStyle);
   const setRenderStyle = usePlanStore((s) => s.setRenderStyle);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const [openingTypeMenuOpen, setOpeningTypeMenuOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const tool = usePlanStore((s) => s.tool);
+  const defaultWallThickness = usePlanStore((s) => s.defaultWallThickness);
+  const defaultWallFillStyle = usePlanStore((s) => s.defaultWallFillStyle);
+  const defaultWallColor = usePlanStore((s) => s.defaultWallColor);
+  const setDefaultWallThickness = usePlanStore((s) => s.setDefaultWallThickness);
+  const setDefaultWallFillStyle = usePlanStore((s) => s.setDefaultWallFillStyle);
+  const setDefaultWallColor = usePlanStore((s) => s.setDefaultWallColor);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const styleMenuRef = useRef<HTMLDivElement | null>(null);
+  const openingTypeMenuRef = useRef<HTMLDivElement | null>(null);
   const showDimensions = usePlanStore((s) => s.showDimensions);
-  const gridSize = usePlanStore((s) => s.gridSize);
   const setAreaEditMode = usePlanStore((s) => s.setAreaEditMode);
   const selectedAreaVertices = usePlanStore((s) => s.selectedAreaVertices);
   const [showAreaEdges, setShowAreaEdges] = useState(false);
-  const updateCompass = usePlanStore((s) => s.updateCompass);
-  const deleteCompass = usePlanStore((s) => s.deleteCompass);
-  const updateFlyingStar = usePlanStore((s) => s.updateFlyingStar);
-  const fitFlyingStarToHouse = usePlanStore((s) => s.fitFlyingStarToHouse);
-  const deleteFlyingStar = usePlanStore((s) => s.deleteFlyingStar);
   const groupSelected = usePlanStore((s) => s.groupSelected);
   const ungroupSelected = usePlanStore((s) => s.ungroupSelected);
   const updateSelectedWallsStyle = usePlanStore((s) => s.updateSelectedWallsStyle);
@@ -162,8 +169,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
   const selectedAngle = single?.kind === 'angleMeasure' ? (floor.angleMeasures || []).find((a) => a.id === single.id) : null;
   const selectedArea = single?.kind === 'area' ? (floor.areas || []).find((ar) => ar.id === single.id) : null;
   const selectedSection = single?.kind === 'section' ? (floor.sections || []).find((sec) => sec.id === single.id) : null;
-  const selectedCompass = single?.kind === 'compass' ? floor.compasses.find((c) => c.id === single.id) : null;
-  const selectedFS = single?.kind === 'flyingStar' ? floor.flyingStars.find((fs) => fs.id === single.id) : null;
+  const selectedImage = single?.kind === 'image' ? (floor.images || []).find((im) => im.id === single.id) : null;
 
   const hasGroupInSelection = selection.some((sel) => {
     if (sel.kind === 'wall') return Boolean(floor.walls.find((x) => x.id === sel.id)?.groupId);
@@ -195,7 +201,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
   };
 
   useEffect(() => {
-    if (!themeMenuOpen && !styleMenuOpen) return;
+    if (!themeMenuOpen && !styleMenuOpen && !openingTypeMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
         setThemeMenuOpen(false);
@@ -203,10 +209,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
       if (styleMenuRef.current && !styleMenuRef.current.contains(e.target as Node)) {
         setStyleMenuOpen(false);
       }
+      if (openingTypeMenuRef.current && !openingTypeMenuRef.current.contains(e.target as Node)) {
+        setOpeningTypeMenuOpen(false);
+      }
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [themeMenuOpen, styleMenuOpen]);
+  }, [themeMenuOpen, styleMenuOpen, openingTypeMenuOpen]);
 
   const handleExportSectionPng = (sec: SectionItem) => {
     const maxDim = 2800;
@@ -228,7 +237,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
       floor,
       selection: [],
       showDimensions,
-      gridSize,
       hideSections: true,
     });
     const url = off.toDataURL('image/png');
@@ -377,7 +385,76 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
       <div className="px-3 pb-3">
       {/* Separate always-visible Align, Pathfinder & Fill sections fixed on top */}
       <AlignPathfinderPanel />
+      <AppearancePanel />
       <FillPanel />
+
+      {/* Wall Settings — shown right under Fill ONLY while actively picking wall/room tool before anything is selected */}
+      {(tool === 'wall' || tool === 'room') && selection.length === 0 && (
+        <div className="py-3 border-b border-[#3f3f3f] space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9a9a9a]">
+            Thiết lập tường
+          </div>
+          <div>
+            <div className="text-[11px] text-[#8a8a8a] mb-1">Độ dày ({unit})</div>
+            <div className="grid grid-cols-4 gap-1">
+              {[5, 10, 15, 20].map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setDefaultWallThickness(t)}
+                  className={`py-1 rounded-md text-[11.5px] font-mono transition ${
+                    defaultWallThickness === t
+                      ? 'bg-[#e8e8e8] text-[#181818] font-semibold'
+                      : 'bg-[#383838] text-[#c4c4c4] hover:bg-[#444]'
+                  }`}
+                >
+                  {formatLength(t, unit).replace(` ${unit}`, '')}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {(
+              [
+                { id: 'hatch', label: 'Sọc chéo' },
+                { id: 'solid', label: 'Tô đặc' },
+                { id: 'cross', label: 'Đan chéo' },
+                { id: 'none', label: 'Rỗng' },
+              ] as { id: WallFillStyle; label: string }[]
+            ).map((st) => (
+              <button
+                key={st.id}
+                onClick={() => {
+                  setDefaultWallFillStyle(st.id);
+                  if (selection.some((s) => s.kind === 'wall')) {
+                    updateSelectedWallsStyle({ fillStyle: st.id });
+                  }
+                }}
+                className={`py-1 rounded-md text-[11.5px] transition ${
+                  defaultWallFillStyle === st.id
+                    ? 'bg-[#e8e8e8] text-[#181818] font-semibold'
+                    : 'bg-[#383838] text-[#c4c4c4] hover:bg-[#444]'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-[#8a8a8a]">Màu tô</span>
+            <input
+              type="color"
+              value={defaultWallColor}
+              onChange={(e) => {
+                setDefaultWallColor(e.target.value);
+                if (selection.some((s) => s.kind === 'wall')) {
+                  updateSelectedWallsStyle({ color: e.target.value });
+                }
+              }}
+              className="w-6 h-5 rounded border border-[#4a4a4a] bg-transparent cursor-pointer"
+            />
+          </div>
+        </div>
+      )}
 
       <div className="pt-3">
         {selection.length > 0 && (
@@ -579,117 +656,177 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
 
         {/* Single Opening */}
         {selectedOpening && (
-          <div className="space-y-2 bg-[#262626] border border-[#3f3f3f] rounded-md p-2">
+          <div className="space-y-3 py-1">
             <div className="flex items-center justify-between">
               <span className="text-[13px] font-semibold text-[#f0f0f0]">Cửa</span>
-              <button onClick={() => deleteOpening(selectedOpening.id)} className="p-1 rounded-md text-[#f08080] hover:bg-[#5c2626]" title="Xóa cửa">
-                <Trash2 size={14} />
+              <button
+                onClick={() => deleteOpening(selectedOpening.id)}
+                className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-[#f08080] hover:bg-[#3e2929] transition"
+                title="Xóa cửa"
+              >
+                <Trash2 size={13} />
               </button>
             </div>
-            <div>
-              <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Loại cửa</label>
-              <select
-                value={selectedOpening.type}
-                onChange={(e) => updateOpening(selectedOpening.id, { type: e.target.value as OpeningType }, true)}
-                className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] text-[#e8eaed] outline-none focus:border-[#666666]"
-              >
-                <option value="door">Cửa đi 1 cánh</option>
-                <option value="double-door">Cửa đi 2 cánh</option>
-                <option value="sliding-door">Cửa lùa</option>
-                <option value="window">Cửa sổ</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Chiều rộng ({unit})</label>
-              <SmartNumberInput
-                value={fromCm(selectedOpening.width, unit)}
-                min={fromCm(5, unit)}
-                precision={precision}
-                onCommit={(v) => updateOpening(selectedOpening.id, { width: Math.max(5, toCm(v, unit)) }, true)}
-                className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] font-mono text-[#e8eaed] outline-none focus:border-[#666666]"
-              />
-            </div>
-            {(() => {
-              const hostWall = floor.walls.find((w) => w.id === selectedOpening.wallId);
-              if (!hostWall) return null;
-              const wallLen = Math.max(1, dist(hostWall.x1, hostWall.y1, hostWall.x2, hostWall.y2));
-              const halfW = selectedOpening.width / 2;
-              const distStart = Math.max(0, selectedOpening.t * wallLen - halfW);
-              const distEnd = Math.max(0, (1 - selectedOpening.t) * wallLen - halfW);
-              const minT = Math.min(0.49, halfW / wallLen);
-              const maxT = Math.max(0.51, 1 - halfW / wallLen);
-  return (
-                <div className="pt-1.5 border-t border-[#363636] space-y-1.5">
-                  <div className="text-[11.5px] uppercase tracking-wider text-[#9a9a9a]">Căn gióng trên tường</div>
-                  <div className="grid grid-cols-3 gap-1">
-                    <button
-                      onClick={() => updateOpening(selectedOpening.id, { t: minT }, true)}
-                      className="py-1.5 rounded-md bg-[#383838] hover:bg-[#e8e8e8] text-[#181818] border border-[#3f3f3f] text-[11.5px] text-[#e8eaed]"
-                    >
-                      Sát trái
-                    </button>
-                    <button
-                      onClick={() => updateOpening(selectedOpening.id, { t: 0.5 }, true)}
-                      className="py-1.5 rounded-md bg-[#e8e8e8] text-[#181818] hover:bg-white border border-[#e8e8e8] text-[11.5px] font-semibold"
-                    >
-                      Giữa tường
-                    </button>
-                    <button
-                      onClick={() => updateOpening(selectedOpening.id, { t: maxT }, true)}
-                      className="py-1.5 rounded-md bg-[#383838] hover:bg-[#e8e8e8] text-[#181818] border border-[#3f3f3f] text-[11.5px] text-[#e8eaed]"
-                    >
-                      Sát phải
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div>
-                      <label className="block text-[11.5px] text-[#9a9a9a] mb-0.5">Cách đầu ({unit})</label>
-                      <SmartNumberInput
-                        value={fromCm(distStart, unit)}
-                        min={0}
-                        precision={precision}
-                        onCommit={(v) => {
-                          const targetT = (toCm(v, unit) + halfW) / wallLen;
-                          updateOpening(selectedOpening.id, { t: Math.max(0.02, Math.min(0.98, targetT)) }, true);
-                        }}
-                        className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-1.5 py-1 text-[12.5px] font-mono text-[#e8eaed] outline-none focus:border-[#666666]"
-                      />
+
+            {/* Loại cửa + Đổi bản lề / Mở ngược inline */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-medium text-[#b8b8b8]">Loại cửa</span>
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1 min-w-0" ref={openingTypeMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setOpeningTypeMenuOpen((o) => !o)}
+                    className="w-full h-7 bg-[#383838] hover:bg-[#444444] rounded-md px-2 text-[12px] text-[#f0f0f0] flex items-center justify-between gap-1 outline-none ring-1 ring-transparent focus:ring-[#5a8dee] transition"
+                  >
+                    <span className="truncate">
+                      {selectedOpening.type === 'door'
+                        ? 'Cửa đi 1 cánh'
+                        : selectedOpening.type === 'double-door'
+                          ? 'Cửa đi 2 cánh'
+                          : selectedOpening.type === 'sliding-door'
+                            ? 'Cửa lùa'
+                            : 'Cửa sổ'}
+                    </span>
+                    <ChevronDown size={13} className="text-[#9e9e9e] shrink-0" />
+                  </button>
+                  {openingTypeMenuOpen && (
+                    <div className="absolute left-0 right-0 mt-1 rounded-xl bg-[#242424] border border-[#444444] p-1 shadow-2xl z-50 space-y-0.5">
+                      {(
+                        [
+                          { id: 'door', label: 'Cửa đi 1 cánh' },
+                          { id: 'double-door', label: 'Cửa đi 2 cánh' },
+                          { id: 'sliding-door', label: 'Cửa lùa' },
+                          { id: 'window', label: 'Cửa sổ' },
+                        ] as { id: OpeningType; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            updateOpening(selectedOpening.id, { type: opt.id }, true);
+                            setOpeningTypeMenuOpen(false);
+                          }}
+                          className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12px] text-[#e8eaed] hover:bg-[#383838] transition text-left"
+                        >
+                          <span className="w-3.5 flex items-center justify-center shrink-0">
+                            {selectedOpening.type === opt.id ? <Check size={12} strokeWidth={2.5} /> : null}
+                          </span>
+                          <span className="truncate">{opt.label}</span>
+                        </button>
+                      ))}
                     </div>
-                    <div>
-                      <label className="block text-[11.5px] text-[#9a9a9a] mb-0.5">Cách cuối ({unit})</label>
-                      <SmartNumberInput
-                        value={fromCm(distEnd, unit)}
-                        min={0}
-                        precision={precision}
-                        onCommit={(v) => {
-                          const targetT = 1 - (toCm(v, unit) + halfW) / wallLen;
-                          updateOpening(selectedOpening.id, { t: Math.max(0.02, Math.min(0.98, targetT)) }, true);
-                        }}
-                        className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-1.5 py-1 text-[12.5px] font-mono text-[#e8eaed] outline-none focus:border-[#666666]"
-                      />
-                    </div>
-                  </div>
+                  )}
                 </div>
-              );
-            })()}
-            {selectedOpening.type !== 'window' && selectedOpening.type !== 'sliding-door' && (
-              <div className="flex gap-1">
                 {selectedOpening.type === 'door' && (
                   <button
                     onClick={() => updateOpening(selectedOpening.id, { flipH: !selectedOpening.flipH }, true)}
-                    className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-md bg-[#383838] hover:bg-[#464646] border border-[#3f3f3f] text-[12.5px] text-[#e8eaed]"
+                    className="w-7 h-7 flex items-center justify-center rounded-md bg-[#383838] hover:bg-[#444444] text-[#d4d4d4] hover:text-white shrink-0 transition"
+                    title="Đổi bản lề"
                   >
-                    <FlipHorizontal size={13} /> Đổi bản lề
+                    <FlipHorizontal size={13} />
                   </button>
                 )}
-                <button
-                  onClick={() => updateOpening(selectedOpening.id, { flipV: !selectedOpening.flipV }, true)}
-                  className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-md bg-[#383838] hover:bg-[#464646] border border-[#3f3f3f] text-[12.5px] text-[#e8eaed]"
-                >
-                  <FlipVertical size={13} /> Mở ngược
-                </button>
+                {selectedOpening.type !== 'window' && selectedOpening.type !== 'sliding-door' && (
+                  <button
+                    onClick={() => updateOpening(selectedOpening.id, { flipV: !selectedOpening.flipV }, true)}
+                    className="w-7 h-7 flex items-center justify-center rounded-md bg-[#383838] hover:bg-[#444444] text-[#d4d4d4] hover:text-white shrink-0 transition"
+                    title="Mở ngược"
+                  >
+                    <FlipVertical size={13} />
+                  </button>
+                )}
               </div>
-            )}
+            </div>
+
+            {(() => {
+              const hostWall = floor.walls.find((w) => w.id === selectedOpening.wallId);
+              const wallLen = hostWall ? Math.max(1, dist(hostWall.x1, hostWall.y1, hostWall.x2, hostWall.y2)) : 0;
+              const halfW = selectedOpening.width / 2;
+              const distStart = hostWall ? Math.max(0, selectedOpening.t * wallLen - halfW) : 0;
+              const distEnd = hostWall ? Math.max(0, (1 - selectedOpening.t) * wallLen - halfW) : 0;
+              const minT = hostWall ? Math.min(0.49, halfW / wallLen) : 0.02;
+              const maxT = hostWall ? Math.max(0.51, 1 - halfW / wallLen) : 0.98;
+              return (
+                <>
+                  {/* Chiều rộng + Cách đầu + Cách đuôi cùng 1 hàng */}
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-medium text-[#b8b8b8]">Kích thước &amp; vị trí ({unit})</span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div
+                        className="min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-1.5 gap-1 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                        title="Chiều rộng cửa"
+                      >
+                        <span className="text-[10.5px] font-medium text-[#8e8e8e] select-none shrink-0">R</span>
+                        <SmartNumberInput
+                          value={fromCm(selectedOpening.width, unit)}
+                          min={fromCm(5, unit)}
+                          precision={precision}
+                          onCommit={(v) => updateOpening(selectedOpening.id, { width: Math.max(5, toCm(v, unit)) }, true)}
+                          className="w-full min-w-0 bg-transparent text-[11.5px] font-mono text-[#f0f0f0] outline-none"
+                        />
+                      </div>
+                      <div
+                        className="min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-1.5 gap-1 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                        title="Cách đầu tường"
+                      >
+                        <span className="text-[10.5px] font-medium text-[#8e8e8e] select-none shrink-0">Đ</span>
+                        <SmartNumberInput
+                          value={fromCm(distStart, unit)}
+                          min={0}
+                          precision={precision}
+                          onCommit={(v) => {
+                            if (!hostWall) return;
+                            const targetT = (toCm(v, unit) + halfW) / wallLen;
+                            updateOpening(selectedOpening.id, { t: Math.max(0.02, Math.min(0.98, targetT)) }, true);
+                          }}
+                          className="w-full min-w-0 bg-transparent text-[11.5px] font-mono text-[#f0f0f0] outline-none"
+                        />
+                      </div>
+                      <div
+                        className="min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-1.5 gap-1 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                        title="Cách cuối (đuôi) tường"
+                      >
+                        <span className="text-[10.5px] font-medium text-[#8e8e8e] select-none shrink-0">C</span>
+                        <SmartNumberInput
+                          value={fromCm(distEnd, unit)}
+                          min={0}
+                          precision={precision}
+                          onCommit={(v) => {
+                            if (!hostWall) return;
+                            const targetT = 1 - (toCm(v, unit) + halfW) / wallLen;
+                            updateOpening(selectedOpening.id, { t: Math.max(0.02, Math.min(0.98, targetT)) }, true);
+                          }}
+                          className="w-full min-w-0 bg-transparent text-[11.5px] font-mono text-[#f0f0f0] outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {hostWall && (
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        onClick={() => updateOpening(selectedOpening.id, { t: minT }, true)}
+                        className="h-7 rounded-md bg-[#383838] hover:bg-[#444444] text-[11.5px] text-[#e0e0e0] transition"
+                      >
+                        Sát trái
+                      </button>
+                      <button
+                        onClick={() => updateOpening(selectedOpening.id, { t: 0.5 }, true)}
+                        className="h-7 rounded-md bg-[#e8e8e8] text-[#181818] hover:bg-white text-[11.5px] font-semibold transition"
+                      >
+                        Giữa tường
+                      </button>
+                      <button
+                        onClick={() => updateOpening(selectedOpening.id, { t: maxT }, true)}
+                        className="h-7 rounded-md bg-[#383838] hover:bg-[#444444] text-[11.5px] text-[#e0e0e0] transition"
+                      >
+                        Sát phải
+                      </button>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         )}
 
@@ -907,6 +1044,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
               </span>
               <div className="flex items-center gap-0.5 shrink-0">
                 <button
+                  onClick={() => handleZoomToSection(selectedSection)}
+                  className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-white hover:bg-[#383838] transition"
+                  title="Xem vùng — Phóng to vừa khít vùng chọn này"
+                >
+                  <Focus size={13} />
+                </button>
+                <button
                   onClick={() => resizeSectionToFit(selectedSection.id, 100)}
                   className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-white hover:bg-[#383838] transition"
                   title="Resize to Fit — Tự ôm vừa nội dung bên trong (giữ lề 1m)"
@@ -963,22 +1107,98 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
                 </div>
               </div>
             </div>
+          </div>
+        )}
 
-            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-              <button
-                onClick={() => handleZoomToSection(selectedSection)}
-                className="h-7 flex items-center justify-center gap-1.5 rounded-md bg-[#383838] hover:bg-[#444444] text-[12px] text-[#e0e0e0] transition"
-                title="Phóng to vừa khít vùng chọn này"
-              >
-                <Focus size={12} /> Xem vùng
-              </button>
-              <button
-                onClick={() => handleExportSectionPng(selectedSection)}
-                className="h-7 flex items-center justify-center gap-1.5 rounded-md bg-[#e8e8e8] hover:bg-white text-[#181818] text-[12px] font-semibold transition"
-                title="Xuất ảnh PNG đúng kích thước vùng chọn"
-              >
-                <Download size={12} /> Xuất PNG
-              </button>
+        {/* Single Image */}
+        {selectedImage && (
+          <div className="space-y-3 py-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[13px] font-semibold text-[#f0f0f0] flex items-center gap-1.5 truncate">
+                <ImageIcon size={13} className="text-[#7cc4ff] shrink-0" />
+                <span className="truncate">{selectedImage.name}</span>
+              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  onClick={() => updateImage(selectedImage.id, { locked: !selectedImage.locked }, true)}
+                  className={`w-6 h-6 flex items-center justify-center rounded-md transition ${
+                    selectedImage.locked
+                      ? 'bg-[#e8e8e8] text-[#181818]'
+                      : 'text-[#b8b8b8] hover:text-white hover:bg-[#383838]'
+                  }`}
+                  title={selectedImage.locked ? 'Mở khóa ảnh' : 'Khóa vị trí ảnh'}
+                >
+                  {selectedImage.locked ? <Lock size={12.5} /> : <Unlock size={12.5} />}
+                </button>
+                <button
+                  onClick={() => deleteImage(selectedImage.id)}
+                  className="w-6 h-6 flex items-center justify-center rounded-md text-[#b8b8b8] hover:text-[#f08080] hover:bg-[#3e2929] transition"
+                  title="Xóa ảnh"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            </div>
+
+            <input
+              type="text"
+              value={selectedImage.name}
+              onChange={(e) => updateImage(selectedImage.id, { name: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Tên ảnh"
+              className="w-full h-7 bg-[#383838] rounded-md px-2.5 text-[12px] text-[#f0f0f0] outline-none ring-1 ring-transparent focus:ring-[#5a8dee]"
+            />
+
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-medium text-[#b8b8b8]">Kích thước ({unit})</span>
+              <div className="flex items-center gap-1.5">
+                <div
+                  className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                  title="Chiều rộng ảnh"
+                >
+                  <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">W</span>
+                  <SmartNumberInput
+                    value={fromCm(selectedImage.width, unit)}
+                    min={fromCm(20, unit)}
+                    precision={precision}
+                    onCommit={(v) => updateImage(selectedImage.id, { width: Math.max(20, toCm(v, unit)) }, true)}
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                  />
+                </div>
+                <div
+                  className="flex-1 min-w-0 flex items-center h-7 bg-[#383838] rounded-md px-2 gap-1.5 focus-within:ring-1 focus-within:ring-[#5a8dee]"
+                  title="Chiều cao ảnh"
+                >
+                  <span className="text-[11px] font-medium text-[#8e8e8e] select-none shrink-0">H</span>
+                  <SmartNumberInput
+                    value={fromCm(selectedImage.height, unit)}
+                    min={fromCm(20, unit)}
+                    precision={precision}
+                    onCommit={(v) => updateImage(selectedImage.id, { height: Math.max(20, toCm(v, unit)) }, true)}
+                    className="w-full min-w-0 bg-transparent text-[12px] font-mono text-[#f0f0f0] outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#b8b8b8] mb-1">
+                Độ mờ ({Math.round(selectedImage.opacity * 100)}%)
+              </label>
+              <input
+                type="range"
+                min={0.05}
+                max={1}
+                step={0.05}
+                value={selectedImage.opacity}
+                onChange={(e) => updateImage(selectedImage.id, { opacity: Number(e.target.value) })}
+                className="w-full accent-[#e8e8e8]"
+              />
             </div>
           </div>
         )}
@@ -1020,6 +1240,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
                 type="text"
                 value={selectedArea.name}
                 onChange={(e) => updateAreaZone(selectedArea.id, { name: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  }
+                }}
                 placeholder="Tên vùng diện tích"
                 className="w-full h-7 bg-[#383838] rounded-md px-2.5 text-[12px] text-[#f0f0f0] outline-none ring-1 ring-transparent focus:ring-[#5a8dee]"
               />
@@ -1141,234 +1367,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
           );
         })()}
 
-        {/* Single La Kinh Compass */}
-        {selectedCompass && (() => {
-          const bearing = getBearingInfo(normalizeAngle(-selectedCompass.rotation));
-  return (
-            <div className="space-y-2 bg-[#332c1e] border border-[#9e7a28] rounded-md p-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[13px] font-semibold text-[#f0c659] flex items-center gap-1">
-                  <Compass size={13} /> {selectedCompass.name}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button onClick={duplicateSelected} className="p-1 rounded-md text-[#e8eaed] hover:bg-[#4d4126]" title="Nhân đôi La Kinh (Ctrl+D)">
-                    <Copy size={13} />
-                  </button>
-                  <button onClick={() => deleteCompass(selectedCompass.id)} className="p-1 rounded-md text-[#f08080] hover:bg-[#5c2626]" title="Xóa La Kinh">
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
-              <div className="rounded-md bg-[#212830] border border-[#7d6224] p-2 text-center">
-                <div className="text-[11.5px] text-[#9a9a9a]">Hướng phía trên bản vẽ</div>
-                <div className="text-sm font-bold text-[#fde08d] mt-0.5">
-                  {bearing.degree}° — {bearing.direction.name} ({bearing.direction.trigram})
-                </div>
-                <div className="text-[12.5px] text-[#e0e0e0]">
-                  Sơn <strong className="text-[#f0c659]">{bearing.mountain.name}</strong> • Hành {bearing.mountain.element}
-                </div>
-              </div>
-              <div>
-                <div className="flex items-center justify-between text-[12.5px] text-[#d4d4d4] mb-1">
-                  <span>Góc xoay</span>
-                  <span className="font-mono text-[#f0c659]">{selectedCompass.rotation}°</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="range"
-                    min={0}
-                    max={359}
-                    step={0.5}
-                    value={selectedCompass.rotation}
-                    onChange={(e) => updateCompass(selectedCompass.id, { rotation: Number(e.target.value) })}
-                    className="flex-1 accent-[#c79a2e]"
-                  />
-                  <SmartNumberInput
-                    value={selectedCompass.rotation}
-                    precision={1}
-                    onCommit={(v) => updateCompass(selectedCompass.id, { rotation: normalizeAngle(v) }, true)}
-                    className="w-14 bg-[#383838] border border-[#3f3f3f] rounded-md px-1.5 py-0.5 text-[12.5px] font-mono text-[#fde08d] outline-none"
-                  />
-                </div>
-              </div>
-              <div>
-                <div className="flex items-center justify-between text-[12.5px] text-[#d4d4d4] mb-1">
-                  <span>Bán kính</span>
-                  <span className="font-mono text-[#9a9a9a]">{formatLength(selectedCompass.radius, unit)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={80}
-                  max={1000}
-                  step={10}
-                  value={selectedCompass.radius}
-                  onChange={(e) => updateCompass(selectedCompass.id, { radius: Number(e.target.value) })}
-                  className="w-full accent-[#c79a2e]"
-                />
-              </div>
-              <div>
-                <div className="flex items-center justify-between text-[12.5px] text-[#d4d4d4] mb-1">
-                  <span>Độ mờ</span>
-                  <span className="font-mono text-[#9a9a9a]">{Math.round(selectedCompass.opacity * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.15}
-                  max={1}
-                  step={0.05}
-                  value={selectedCompass.opacity}
-                  onChange={(e) => updateCompass(selectedCompass.id, { opacity: Number(e.target.value) })}
-                  className="w-full accent-[#c79a2e]"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 text-[12.5px] text-[#e0e0e0]">
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={selectedCompass.show24Mountains} onChange={(e) => updateCompass(selectedCompass.id, { show24Mountains: e.target.checked })} className="accent-[#c79a2e]" />
-                  24 Sơn hướng
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={selectedCompass.showBagua} onChange={(e) => updateCompass(selectedCompass.id, { showBagua: e.target.checked })} className="accent-[#c79a2e]" />
-                  8 Bát quái
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={selectedCompass.showDegrees} onChange={(e) => updateCompass(selectedCompass.id, { showDegrees: e.target.checked })} className="accent-[#c79a2e]" />
-                  Vạch độ số
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={selectedCompass.showRays} onChange={(e) => updateCompass(selectedCompass.id, { showRays: e.target.checked })} className="accent-[#c79a2e]" />
-                  Tia phân cung
-                </label>
-              </div>
-              <button
-                onClick={() => updateCompass(selectedCompass.id, { locked: !selectedCompass.locked })}
-                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#383838] hover:bg-[#464646] border border-[#3f3f3f] text-[12.5px] font-medium text-[#e8eaed]"
-              >
-                {selectedCompass.locked ? <Lock size={13} className="text-[#f0c659]" /> : <Unlock size={13} />}
-                {selectedCompass.locked ? 'Đang khóa La Kinh' : 'Khóa vị trí La Kinh'}
-              </button>
-            </div>
-          );
-        })()}
-
-        {/* Single Cửu Cung Phi Tinh */}
-        {selectedFS && (() => {
-          const chart = calculateFlyingStars(selectedFS.period, selectedFS.facingDegree);
-  return (
-            <div className="space-y-2 bg-[#32273e] border border-[#8e63b8] rounded-md p-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[13px] font-semibold text-[#d6b8ff] flex items-center gap-1">
-                  <Grid2X2 size={13} /> {selectedFS.name}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button onClick={duplicateSelected} className="p-1 rounded-md text-[#e8eaed] hover:bg-[#49375c]" title="Nhân đôi (Ctrl+D)">
-                    <Copy size={13} />
-                  </button>
-                  <button onClick={() => deleteFlyingStar(selectedFS.id)} className="p-1 rounded-md text-[#f08080] hover:bg-[#5c2626]" title="Xóa">
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
-
-              <div className="rounded-md bg-[#212830] border border-[#744e99] p-2 text-center">
-                <div className="text-[13px] font-bold text-[#e5d1ff]">
-                  Vận {chart.period} · Tọa {chart.sitting.name} – Hướng {chart.facing.name}
-                </div>
-                <div className="text-[11.5px] text-[#9a9a9a] mt-0.5">
-                  S = Sơn Tinh • Giữa = Vận Tinh • H = Hướng Tinh
-                </div>
-              </div>
-
-              <button
-                onClick={() => fitFlyingStarToHouse(selectedFS.id)}
-                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#503969] hover:bg-[#614580] border border-[#9670bd] text-[12.5px] font-semibold text-white"
-                title="Tự căn kích thước Cửu Cung khớp đúng toàn bộ khung tường nhà"
-              >
-                <Maximize2 size={13} /> Khớp khung nhà đang vẽ
-              </button>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                <div>
-                  <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Vận (1–9)</label>
-                  <select
-                    value={selectedFS.period}
-                    onChange={(e) => updateFlyingStar(selectedFS.id, { period: Number(e.target.value) }, true)}
-                    className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] text-[#e8eaed] outline-none"
-                  >
-                    {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((p) => (
-                      <option key={p} value={p}>
-                        Vận {p} {p === 9 ? '(Hiện tại)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Hướng độ (°)</label>
-                  <SmartNumberInput
-                    value={selectedFS.facingDegree}
-                    precision={1}
-                    onCommit={(v) => updateFlyingStar(selectedFS.id, { facingDegree: normalizeAngle(v) }, true)}
-                    className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] font-mono text-[#e5d1ff] outline-none focus:border-[#a778d6]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                <div>
-                  <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Rộng ({unit})</label>
-                  <SmartNumberInput
-                    value={fromCm(selectedFS.width, unit)}
-                    min={fromCm(50, unit)}
-                    precision={precision}
-                    onCommit={(v) => updateFlyingStar(selectedFS.id, { width: Math.max(50, toCm(v, unit)) }, true)}
-                    className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] font-mono text-[#e8eaed] outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[12.5px] text-[#9a9a9a] mb-1">Dài ({unit})</label>
-                  <SmartNumberInput
-                    value={fromCm(selectedFS.height, unit)}
-                    min={fromCm(50, unit)}
-                    precision={precision}
-                    onCommit={(v) => updateFlyingStar(selectedFS.id, { height: Math.max(50, toCm(v, unit)) }, true)}
-                    className="w-full bg-[#383838] border border-[#3f3f3f] rounded-md px-2.5 py-1.5 text-[13px] font-mono text-[#e8eaed] outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between text-[12.5px] text-[#d4d4d4] mb-1">
-                  <span>Độ mờ</span>
-                  <span className="font-mono text-[#9a9a9a]">{Math.round(selectedFS.opacity * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.15}
-                  max={1}
-                  step={0.05}
-                  value={selectedFS.opacity}
-                  onChange={(e) => updateFlyingStar(selectedFS.id, { opacity: Number(e.target.value) })}
-                  className="w-full accent-[#8e63b8]"
-                />
-              </div>
-
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] pt-1 border-t border-[#5a4270]">
-                <span className="text-amber-300">● Vượng khí</span>
-                <span className="text-emerald-400">● Sinh khí</span>
-                <span className="text-rose-400">● Ngũ hoàng (5)</span>
-                <span className="text-orange-400">● Nhị hắc (2)</span>
-              </div>
-
-              <button
-                onClick={() => updateFlyingStar(selectedFS.id, { locked: !selectedFS.locked })}
-                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#383838] hover:bg-[#464646] border border-[#3f3f3f] text-[12.5px] font-medium text-[#e8eaed]"
-              >
-                {selectedFS.locked ? <Lock size={13} className="text-[#c8a2f8]" /> : <Unlock size={13} />}
-                {selectedFS.locked ? 'Đang khóa Cửu Cung' : 'Khóa vị trí Cửu Cung'}
-              </button>
-            </div>
-          );
-        })()}
-
       </div>
 
       {/* Background trace image panel */}
@@ -1398,6 +1396,78 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ drawer = false, 
           </div>
         </div>
       )}
+      {/* Always-visible Figma-style Export section pinned at the very bottom */}
+      <div className="mt-2 pt-2.5 border-t border-[#3f3f3f]">
+        <div className="flex items-center justify-between">
+          <span className="text-[13px] font-semibold text-[#f0f0f0]">Export</span>
+          <button
+            type="button"
+            onClick={() => setExportOpen((o) => !o)}
+            className="w-6 h-6 rounded-md flex items-center justify-center text-[#9a9a9a] hover:text-[#f0f0f0] hover:bg-[#383838] transition"
+            title={exportOpen ? 'Thu gọn Export' : 'Mở tùy chọn Export'}
+          >
+            {exportOpen ? <Minus size={14} /> : <Plus size={14} />}
+          </button>
+        </div>
+
+        {exportOpen && (
+          <div className="mt-2 space-y-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const canvas = canvasRef?.current;
+                if (!canvas) return;
+                const url = canvas.toDataURL('image/png');
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${project.name.replace(/[^a-zA-Z0-9À-ỹ_-]+/g, '_') || 'mat-bang'}.png`;
+                a.click();
+              }}
+              className="w-full h-8 px-2.5 rounded-md bg-[#383838] hover:bg-[#444444] text-[#f0f0f0] text-[12.5px] font-medium flex items-center justify-between transition"
+            >
+              <span className="flex items-center gap-2">
+                <Download size={14} />
+                Xuất ảnh mặt bằng
+              </span>
+              <span className="text-[11px] font-mono text-[#a8a8a8]">PNG</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${project.name.replace(/[^a-zA-Z0-9À-ỹ_-]+/g, '_') || 'mat-bang'}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="w-full h-8 px-2.5 rounded-md bg-[#383838] hover:bg-[#444444] text-[#f0f0f0] text-[12.5px] font-medium flex items-center justify-between transition"
+            >
+              <span className="flex items-center gap-2">
+                <Save size={14} />
+                Lưu file dự án
+              </span>
+              <span className="text-[11px] font-mono text-[#a8a8a8]">JSON</span>
+            </button>
+
+            {selectedSection && (
+              <button
+                type="button"
+                onClick={() => handleExportSectionPng(selectedSection)}
+                className="w-full h-8 px-2.5 rounded-md bg-[#383838] hover:bg-[#444444] text-[#f0f0f0] text-[12.5px] font-medium flex items-center justify-between transition"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <BoxSelect size={14} className="shrink-0" />
+                  <span className="truncate">Vùng: {selectedSection.name}</span>
+                </span>
+                <span className="text-[11px] font-mono text-[#a8a8a8] shrink-0">PNG</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
       </div>
     </aside>
   );

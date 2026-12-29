@@ -32,6 +32,14 @@ export interface SnapResult {
   mode: OsnapMode;
 }
 
+export interface SmartGuide {
+  axis: 'x' | 'y';
+  pos: number;
+  from: number;
+  to: number;
+  label?: string;
+}
+
 export interface Point {
   x: number; // Always stored internally in cm
   y: number; // Always stored internally in cm
@@ -57,6 +65,8 @@ export interface Wall {
   thickness: number; // cm (e.g. 5 for 0.05m default, 20 for exterior, 10 for interior)
   color?: string;
   fillStyle?: WallFillStyle;
+  opacity?: number;
+  hidden?: boolean;
   groupId?: string;
 }
 
@@ -73,6 +83,8 @@ export interface Opening {
   flipH: boolean;
   /** Flip swing side across wall */
   flipV: boolean;
+  opacity?: number;
+  hidden?: boolean;
 }
 
 export type FurnitureCategory = 'living' | 'bedroom' | 'kitchen' | 'bath' | 'altar' | 'structure';
@@ -147,6 +159,8 @@ export interface FurnitureItem {
   stroke: string;
   icon: FurnitureCatalogItem['icon'];
   flipped?: boolean;
+  opacity?: number;
+  hidden?: boolean;
   groupId?: string;
 }
 
@@ -161,6 +175,8 @@ export interface TextLabel {
   boxWidth?: number;
   /** Optional bounding box height (cm) for visual selection box. */
   boxHeight?: number;
+  opacity?: number;
+  hidden?: boolean;
   groupId?: string;
 }
 
@@ -173,6 +189,8 @@ export interface MeasureLine {
   /** Perpendicular offset distance in cm (positive or negative to flip side / pull far/close) */
   offset?: number;
   color?: string;
+  opacity?: number;
+  hidden?: boolean;
   groupId?: string;
 }
 
@@ -186,6 +204,8 @@ export interface AngleMeasure {
   y2: number; // Ray 2 point y
   radius: number; // Arc radius in cm
   color?: string;
+  opacity?: number;
+  hidden?: boolean;
   groupId?: string;
 }
 
@@ -202,6 +222,7 @@ export interface AreaZone {
   cy: number;
   rx: number;
   ry: number;
+  hidden?: boolean;
   groupId?: string;
 }
 
@@ -213,11 +234,28 @@ export interface CompassItem {
   radius: number; // cm
   rotation: number; // degrees (0 = North is UP)
   opacity: number; // 0.1..1
+  /** Compass preset / school ('24-son' default) */
+  preset?:
+    | '24-son'
+    | 'dai-quai'
+    | 'tam-hop'
+    | 'luc-phap'
+    | 'truong-sinh-hoa'
+    | 'truong-sinh-thuy'
+    | 'truong-sinh-kim'
+    | 'truong-sinh-moc';
   show24Mountains: boolean;
   showBagua: boolean;
   showDegrees: boolean;
   showRays: boolean;
+  /** Ray length multiplier relative to compass radius (default 1.42) */
+  rayLengthScale?: number;
+  /** Toggle annual affliction wedges (Sát của năm) */
+  showAnnualSha?: boolean;
+  /** Solar year (cut off at Lập Xuân 04/02) used for Sát của năm */
+  solarYear?: number;
   locked: boolean;
+  hidden?: boolean;
   groupId?: string;
 }
 
@@ -232,7 +270,20 @@ export interface FlyingStarGrid {
   opacity: number; // 0.15..1
   period: number; // Vận 1..9 (default 9: 2024-2043)
   facingDegree: number; // 0..360 (Hướng nhà)
+  /** Grid display mode: 9-palace grid, 8 Bagua sectors, or 8 sectors + 24 mountains */
+  displayMode?: 'grid-9' | 'sector-8' | 'sector-24';
+  /** Which side of the floor plan faces the front/street */
+  frontSide?: 'bottom' | 'top' | 'left' | 'right';
+  /** Show Xuan Kong stars (Sơn/Hướng/Vận tinh) */
+  showStars?: boolean;
+  /** Show annual flying star overlay (Lưu niên phi tinh) */
+  showAnnualStars?: boolean;
+  /** Highlight annual afflictions (Sát của năm) */
+  showAnnualSha?: boolean;
+  /** Solar year (cut off at Lập Xuân 04/02) */
+  solarYear?: number;
   locked: boolean;
+  hidden?: boolean;
   groupId?: string;
 }
 
@@ -245,6 +296,21 @@ export interface SectionItem {
   height: number; // cm
   color: string; // Hex fill/border color
   opacity: number; // 0..1 background tint opacity
+  hidden?: boolean;
+  groupId?: string;
+}
+
+export interface ImageItem {
+  id: string;
+  name: string;
+  dataUrl: string;
+  x: number; // top-left x in cm
+  y: number; // top-left y in cm
+  width: number; // cm
+  height: number; // cm
+  opacity: number; // 0.05..1
+  locked?: boolean;
+  hidden?: boolean;
   groupId?: string;
 }
 
@@ -259,6 +325,7 @@ export interface FloorPlanLayer {
   angleMeasures?: AngleMeasure[];
   areas?: AreaZone[];
   sections?: SectionItem[];
+  images?: ImageItem[];
   compasses: CompassItem[];
   flyingStars: FlyingStarGrid[];
 }
@@ -290,6 +357,7 @@ export type SelectionItem =
   | { kind: 'angleMeasure'; id: string }
   | { kind: 'area'; id: string }
   | { kind: 'section'; id: string }
+  | { kind: 'image'; id: string }
   | { kind: 'compass'; id: string }
   | { kind: 'flyingStar'; id: string };
 

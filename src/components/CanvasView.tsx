@@ -13,10 +13,10 @@ import {
   screenToWorld,
   worldToScreen,
 } from '../canvas/renderScene';
-import { BBox, FurnitureCatalogItem, Point, Selection, SelectionItem, SnapResult, Wall, isSelected } from '../types';
+import { BBox, FurnitureCatalogItem, Point, Selection, SelectionItem, SmartGuide, SnapResult, Wall, isSelected } from '../types';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, Group, RotateCw, SlidersHorizontal, Trash2, Ungroup, X } from 'lucide-react';
-import { formatLength, fromCm, pointToSegment, roundToGrid, toCm } from '../utils/units';
-import { findBestSnap } from '../utils/snap';
+import { formatLength, fromCm, pointToSegment, toCm } from '../utils/units';
+import { findBestSnap, findMoveSmartGuides, findPointSmartGuides } from '../utils/snap';
 import { getItemBBox, getSelectionBBox } from '../utils/pathfinder';
 import { getAreaZoneBBox, getEllipseAnchors, scalePointsToBBox } from '../utils/geometry';
 
@@ -35,6 +35,13 @@ type DragMode =
   | { type: 'move-section'; id: string; lastWorld: Point; historySaved: boolean }
   | {
       type: 'resize-section';
+      id: string;
+      handle: 'nw' | 'ne' | 'se' | 'sw' | 'n' | 'e' | 's' | 'w';
+      startRect: { x: number; y: number; width: number; height: number };
+      historySaved: boolean;
+    }
+  | {
+      type: 'resize-image';
       id: string;
       handle: 'nw' | 'ne' | 'se' | 'sw' | 'n' | 'e' | 's' | 'w';
       startRect: { x: number; y: number; width: number; height: number };
@@ -63,8 +70,31 @@ type DragMode =
       shape: 'rect' | 'ellipse';
       historySaved: boolean;
     }
+  | {
+      type: 'resize-areas-group';
+      handle: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+      origGroupBox: BBox;
+      items: {
+        id: string;
+        shape: 'rect' | 'ellipse';
+        origBox: BBox;
+        origPoints: Point[];
+        origCx: number;
+        origCy: number;
+        origRx: number;
+        origRy: number;
+      }[];
+      walls: {
+        id: string;
+        x1: number;
+        y1: number;
+        x2: number;
+        y2: number;
+      }[];
+      historySaved: boolean;
+    }
   | { type: 'move-measure-offset'; id: string; historySaved: boolean }
-  | { type: 'move-group'; lastWorld: Point; historySaved: boolean; altCopy?: boolean }
+  | { type: 'move-group'; startWorld: Point; lastWorld: Point; historySaved: boolean; altCopy?: boolean }
   | { type: 'rotate-furniture'; id: string; cx: number; cy: number; historySaved: boolean }
   | {
       type: 'resize-rect';
@@ -136,6 +166,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
 
   const [cursorWorld, setCursorWorld] = useState<Point>({ x: 0, y: 0 });
   const [snapPoint, setSnapPoint] = useState<SnapResult | null>(null);
+  const [smartGuideLines, setSmartGuideLines] = useState<SmartGuide[]>([]);
   const [altMeasure, setAltMeasure] = useState<{ source: BBox; target: BBox } | null>(null);
   const [hoveredWallId, setHoveredWallId] = useState<string | null>(null);
   const [hoverOpening, setHoverOpening] = useState<{
@@ -177,8 +208,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
   const selection = usePlanStore((s) => s.selection);
   const keyObject = usePlanStore((s) => s.keyObject);
   const camera = usePlanStore((s) => s.camera);
-  const gridSize = usePlanStore((s) => s.gridSize);
-  const snapToGrid = usePlanStore((s) => s.snapToGrid);
+  const smartGuides = usePlanStore((s) => s.smartGuides);
   const snapToPoints = usePlanStore((s) => s.snapToPoints);
   const osnapModes = usePlanStore((s) => s.osnapModes);
   const orthoMode = usePlanStore((s) => s.orthoMode);
@@ -200,6 +230,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
   const selectSingle = usePlanStore((s) => s.selectSingle);
   const toggleSelection = usePlanStore((s) => s.toggleSelection);
   const setTool = usePlanStore((s) => s.setTool);
+  const setFengShuiPanelOpen = usePlanStore((s) => s.setFengShuiPanelOpen);
   const setAreaEditMode = usePlanStore((s) => s.setAreaEditMode);
   const setSelectedAreaVertices = usePlanStore((s) => s.setSelectedAreaVertices);
   const toggleAreaVertex = usePlanStore((s) => s.toggleAreaVertex);
@@ -215,6 +246,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
   const addSection = usePlanStore((s) => s.addSection);
   const updateSection = usePlanStore((s) => s.updateSection);
   const moveSectionWithContents = usePlanStore((s) => s.moveSectionWithContents);
+  const addImage = usePlanStore((s) => s.addImage);
+  const updateImage = usePlanStore((s) => s.updateImage);
   const addAreaVertex = usePlanStore((s) => s.addAreaVertex);
   const removeAreaVertex = usePlanStore((s) => s.removeAreaVertex);
   const removeSelectedAreaVertices = usePlanStore((s) => s.removeSelectedAreaVertices);
@@ -242,6 +275,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
   const cancelActiveDraw = () => {
     dragRef.current = { type: 'none' };
     setDrawModal(null);
+    setSmartGuideLines([]);
     setPreviewTick((t) => t + 1);
   };
 
@@ -527,14 +561,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
   const computeSnappedPoint = (
     raw: Point,
     anchor?: Point | null,
-    allowOrtho = false
+    allowOrtho = false,
+    excludeSelection?: Selection
   ): { pt: Point; snapped: SnapResult | null } => {
     let x = raw.x;
     let y = raw.y;
     let snapped: SnapResult | null = null;
+    let guides: SmartGuide[] = [];
 
     if (snapToPoints) {
-      const tol = 18 / camera.zoom;
+      const tol = 16 / camera.zoom;
       snapped = findBestSnap(raw, activeFloor, osnapModes, tol, anchor);
       if (snapped) {
         x = snapped.x;
@@ -542,9 +578,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
       }
     }
 
-    if (!snapped && snapToGrid) {
-      x = roundToGrid(x, gridSize);
-      y = roundToGrid(y, gridSize);
+    if (!snapped && smartGuides) {
+      const guideTol = 10 / camera.zoom;
+      const sg = findPointSmartGuides(raw, activeFloor, guideTol, excludeSelection);
+      x = sg.x;
+      y = sg.y;
+      guides = sg.guides;
     }
 
     if (allowOrtho && anchor && !snapped) {
@@ -552,6 +591,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
       const dy = Math.abs(y - anchor.y);
       if (dx > dy) y = anchor.y;
       else x = anchor.x;
+    }
+
+    if (guides.length > 0 || smartGuideLines.length > 0) {
+      setSmartGuideLines(guides);
     }
 
     return { pt: { x, y }, snapped };
@@ -672,7 +715,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
           : null,
       selection,
       showDimensions,
-      gridSize,
       furnitureStyle,
       renderStyle,
       previewWall:
@@ -713,6 +755,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
           : null,
       hoverOpening,
       snapPoint,
+      smartGuides: smartGuideLines,
       hoveredWallId,
       altMeasure,
       keyObject,
@@ -732,11 +775,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
     showDimensions,
     furnitureStyle,
     renderStyle,
-    gridSize,
+    smartGuides,
     defaultWallThickness,
     themeMode,
     hoverOpening,
     snapPoint,
+    smartGuideLines,
     hoveredWallId,
     altMeasure,
     previewTick,
@@ -978,10 +1022,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
         selectSingle(item, true);
       }
       if (canGroupMove) {
-        const snappedRaw = snapToGrid ? { x: roundToGrid(raw.x, gridSize), y: roundToGrid(raw.y, gridSize) } : raw;
         dragRef.current = {
           type: 'move-group',
-          lastWorld: snappedRaw,
+          startWorld: { x: raw.x, y: raw.y },
+          lastWorld: { x: raw.x, y: raw.y },
           historySaved: false,
           altCopy: e.altKey || altDownRef.current,
         };
@@ -1009,6 +1053,35 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
               id: sec.id,
               handle: h.handle,
               startRect: { x: sec.x, y: sec.y, width: sec.width, height: sec.height },
+              historySaved: false,
+            };
+            return;
+          }
+        }
+      }
+    }
+
+    // 0b. Single-selected Image corner + edge resize handles
+    if (selection.length === 1 && selection[0].kind === 'image') {
+      const im = (activeFloor.images || []).find((x) => x.id === selection[0].id);
+      if (im && !im.locked) {
+        const handles: { x: number; y: number; handle: 'nw' | 'ne' | 'se' | 'sw' | 'n' | 'e' | 's' | 'w' }[] = [
+          { x: im.x, y: im.y, handle: 'nw' },
+          { x: im.x + im.width, y: im.y, handle: 'ne' },
+          { x: im.x + im.width, y: im.y + im.height, handle: 'se' },
+          { x: im.x, y: im.y + im.height, handle: 'sw' },
+          { x: im.x + im.width / 2, y: im.y, handle: 'n' },
+          { x: im.x + im.width, y: im.y + im.height / 2, handle: 'e' },
+          { x: im.x + im.width / 2, y: im.y + im.height, handle: 's' },
+          { x: im.x, y: im.y + im.height / 2, handle: 'w' },
+        ];
+        for (const h of handles) {
+          if (Math.hypot(raw.x - h.x, raw.y - h.y) <= handleTol + 4 / camera.zoom) {
+            dragRef.current = {
+              type: 'resize-image',
+              id: im.id,
+              handle: h.handle,
+              startRect: { x: im.x, y: im.y, width: im.width, height: im.height },
               historySaved: false,
             };
             return;
@@ -1136,7 +1209,83 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
       }
     }
 
-    // 3b. Single-selected AreaZone handles (Illustrator 8-handle Scale Box OR Multi-point Direct Edit)
+    // 3b. Multi-select group transform box (for 2+ areas, walls, or rooms!)
+    const canGroupTransform =
+      selection.length >= 2 && selection.every((s) => s.kind === 'area' || s.kind === 'wall');
+    if (canGroupTransform) {
+      let gMinX = Infinity;
+      let gMinY = Infinity;
+      let gMaxX = -Infinity;
+      let gMaxY = -Infinity;
+      const groupItems: {
+        id: string;
+        shape: 'rect' | 'ellipse';
+        origBox: BBox;
+        origPoints: Point[];
+        origCx: number;
+        origCy: number;
+        origRx: number;
+        origRy: number;
+      }[] = [];
+      const groupWalls: { id: string; x1: number; y1: number; x2: number; y2: number }[] = [];
+      for (const sel of selection) {
+        if (sel.kind === 'area') {
+          const z = (activeFloor.areas || []).find((a) => a.id === sel.id);
+          if (!z) continue;
+          const b = getAreaZoneBBox(z);
+          gMinX = Math.min(gMinX, b.minX);
+          gMinY = Math.min(gMinY, b.minY);
+          gMaxX = Math.max(gMaxX, b.maxX);
+          gMaxY = Math.max(gMaxY, b.maxY);
+          groupItems.push({
+            id: z.id,
+            shape: z.shape,
+            origBox: b,
+            origPoints: z.points.map((p) => ({ ...p })),
+            origCx: z.cx,
+            origCy: z.cy,
+            origRx: z.rx,
+            origRy: z.ry,
+          });
+        } else if (sel.kind === 'wall') {
+          const w = activeFloor.walls.find((x) => x.id === sel.id);
+          if (!w) continue;
+          gMinX = Math.min(gMinX, w.x1, w.x2);
+          gMinY = Math.min(gMinY, w.y1, w.y2);
+          gMaxX = Math.max(gMaxX, w.x1, w.x2);
+          gMaxY = Math.max(gMaxY, w.y1, w.y2);
+          groupWalls.push({ id: w.id, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 });
+        }
+      }
+      if (groupItems.length + groupWalls.length >= 2 && Number.isFinite(gMinX)) {
+        const midX = (gMinX + gMaxX) / 2;
+        const midY = (gMinY + gMaxY) / 2;
+        const grpHandles: { handle: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'; x: number; y: number }[] = [
+          { handle: 'nw', x: gMinX, y: gMinY },
+          { handle: 'n', x: midX, y: gMinY },
+          { handle: 'ne', x: gMaxX, y: gMinY },
+          { handle: 'e', x: gMaxX, y: midY },
+          { handle: 'se', x: gMaxX, y: gMaxY },
+          { handle: 's', x: midX, y: gMaxY },
+          { handle: 'sw', x: gMinX, y: gMaxY },
+          { handle: 'w', x: gMinX, y: midY },
+        ];
+        for (const h of grpHandles) {
+          if (Math.hypot(raw.x - h.x, raw.y - h.y) <= handleTol) {
+            dragRef.current = {
+              type: 'resize-areas-group',
+              handle: h.handle,
+              origGroupBox: { minX: gMinX, minY: gMinY, maxX: gMaxX, maxY: gMaxY },
+              items: groupItems,
+              walls: groupWalls,
+              historySaved: false,
+            };
+            return;
+          }
+        }
+      }
+    }
+
     if (selection.length === 1 && selection[0].kind === 'area') {
       const zone = (activeFloor.areas || []).find((a) => a.id === selection[0].id);
       if (zone) {
@@ -1262,20 +1411,20 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
       }
     }
 
-    // 4. La Kinh compass centers
+    // 4. La Kinh compass centers (still selectable when locked so user can reopen popup & unlock)
     for (let i = activeFloor.compasses.length - 1; i >= 0; i--) {
       const c = activeFloor.compasses[i];
-      if (!c.locked && Math.hypot(raw.x - c.x, raw.y - c.y) <= 24 / camera.zoom) {
-        handleItemClick({ kind: 'compass', id: c.id }, true);
+      if (Math.hypot(raw.x - c.x, raw.y - c.y) <= 24 / camera.zoom) {
+        handleItemClick({ kind: 'compass', id: c.id }, !c.locked);
         return;
       }
     }
 
-    // 5. Flying Stars center drag
+    // 5. Flying Stars center drag (still selectable when locked)
     for (let i = activeFloor.flyingStars.length - 1; i >= 0; i--) {
       const fs = activeFloor.flyingStars[i];
-      if (!fs.locked && Math.hypot(raw.x - fs.x, raw.y - fs.y) <= 24 / camera.zoom) {
-        handleItemClick({ kind: 'flyingStar', id: fs.id }, true);
+      if (Math.hypot(raw.x - fs.x, raw.y - fs.y) <= 24 / camera.zoom) {
+        handleItemClick({ kind: 'flyingStar', id: fs.id }, !fs.locked);
         return;
       }
     }
@@ -1386,11 +1535,20 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
       return;
     }
 
-    // 11. Clicking inside a FlyingStar border
+    // 11. Clicking inside a FlyingStar border (still selectable when locked)
     for (let i = activeFloor.flyingStars.length - 1; i >= 0; i--) {
       const fs = activeFloor.flyingStars[i];
-      if (!fs.locked && hitTestRotatedRect(raw, fs.x, fs.y, fs.width, fs.height, fs.rotation)) {
-        handleItemClick({ kind: 'flyingStar', id: fs.id }, true);
+      if (hitTestRotatedRect(raw, fs.x, fs.y, fs.width, fs.height, fs.rotation)) {
+        handleItemClick({ kind: 'flyingStar', id: fs.id }, !fs.locked);
+        return;
+      }
+    }
+
+    // 12. Interactive Images (lowest hit priority so walls/rooms/furniture on top remain easy to select)
+    for (let i = (activeFloor.images || []).length - 1; i >= 0; i--) {
+      const im = activeFloor.images![i];
+      if (raw.x >= im.x && raw.x <= im.x + im.width && raw.y >= im.y && raw.y <= im.y + im.height) {
+        handleItemClick({ kind: 'image', id: im.id }, !im.locked);
         return;
       }
     }
@@ -1667,6 +1825,157 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
       setCursorWorld(pt);
       return;
     }
+    if (drag.type === 'resize-areas-group') {
+      if (!drag.historySaved) {
+        pushHistory();
+        drag.historySaved = true;
+      }
+      const { pt } = computeSnappedPoint(raw, null, false, selection);
+      const ob = drag.origGroupBox;
+      const origW = Math.max(10, ob.maxX - ob.minX);
+      const origH = Math.max(10, ob.maxY - ob.minY);
+      const ratio = origW / origH;
+      const h = drag.handle;
+      const isCorner = h.length === 2;
+      const minSize = 20;
+
+      let minX = ob.minX;
+      let maxX = ob.maxX;
+      let minY = ob.minY;
+      let maxY = ob.maxY;
+
+      if (e.altKey) {
+        const cx = (ob.minX + ob.maxX) / 2;
+        const cy = (ob.minY + ob.maxY) / 2;
+        let halfW = origW / 2;
+        let halfH = origH / 2;
+        if (h.includes('e') || h.includes('w')) halfW = Math.max(minSize / 2, Math.abs(pt.x - cx));
+        if (h.includes('n') || h.includes('s')) halfH = Math.max(minSize / 2, Math.abs(pt.y - cy));
+        if (e.shiftKey && isCorner) {
+          if (halfW / halfH > ratio) halfH = halfW / ratio;
+          else halfW = halfH * ratio;
+        }
+        minX = cx - halfW;
+        maxX = cx + halfW;
+        minY = cy - halfH;
+        maxY = cy + halfH;
+      } else {
+        if (h.includes('w')) minX = Math.min(ob.maxX - minSize, pt.x);
+        if (h.includes('e')) maxX = Math.max(ob.minX + minSize, pt.x);
+        if (h.includes('n')) minY = Math.min(ob.maxY - minSize, pt.y);
+        if (h.includes('s')) maxY = Math.max(ob.minY + minSize, pt.y);
+        if (e.shiftKey && isCorner) {
+          const nw = maxX - minX;
+          const nh = maxY - minY;
+          if (nw / nh > ratio) {
+            const targetH = nw / ratio;
+            if (h.includes('n')) minY = ob.maxY - targetH;
+            else maxY = ob.minY + targetH;
+          } else {
+            const targetW = nh * ratio;
+            if (h.includes('w')) minX = ob.maxX - targetW;
+            else maxX = ob.minX + targetW;
+          }
+        }
+      }
+
+      const sx = (maxX - minX) / origW;
+      const sy = (maxY - minY) / origH;
+      for (const item of drag.items) {
+        if (item.shape === 'ellipse') {
+          updateAreaZone(
+            item.id,
+            {
+              cx: minX + (item.origCx - ob.minX) * sx,
+              cy: minY + (item.origCy - ob.minY) * sy,
+              rx: Math.max(7.5, item.origRx * sx),
+              ry: Math.max(7.5, item.origRy * sy),
+            },
+            false
+          );
+        } else {
+          updateAreaZone(
+            item.id,
+            {
+              points: item.origPoints.map((p) => ({
+                x: minX + (p.x - ob.minX) * sx,
+                y: minY + (p.y - ob.minY) * sy,
+              })),
+            },
+            false
+          );
+        }
+      }
+      for (const w of drag.walls) {
+        updateWall(
+          w.id,
+          {
+            x1: minX + (w.x1 - ob.minX) * sx,
+            y1: minY + (w.y1 - ob.minY) * sy,
+            x2: minX + (w.x2 - ob.minX) * sx,
+            y2: minY + (w.y2 - ob.minY) * sy,
+          },
+          false
+        );
+      }
+      setCursorWorld(pt);
+      return;
+    }
+    if (drag.type === 'resize-image') {
+      if (!drag.historySaved) {
+        pushHistory();
+        drag.historySaved = true;
+      }
+      const { x, y, width, height } = drag.startRect;
+      const right = x + width;
+      const bottom = y + height;
+      const ratio = width / Math.max(1, height);
+      const minSz = 20;
+      let nx = x;
+      let ny = y;
+      let nr = right;
+      let nb = bottom;
+      const h = drag.handle;
+      const isCorner = h.length === 2;
+
+      if (e.altKey) {
+        const cx = x + width / 2;
+        const cy = y + height / 2;
+        let hw = width / 2;
+        let hh = height / 2;
+        if (h.includes('w') || h.includes('e')) hw = Math.max(minSz / 2, Math.abs(raw.x - cx));
+        if (h.includes('n') || h.includes('s')) hh = Math.max(minSz / 2, Math.abs(raw.y - cy));
+        if (e.shiftKey && isCorner) {
+          if (hw / hh > ratio) hh = hw / ratio;
+          else hw = hh * ratio;
+        }
+        nx = cx - hw;
+        nr = cx + hw;
+        ny = cy - hh;
+        nb = cy + hh;
+      } else {
+        if (h.includes('w')) nx = Math.min(right - minSz, raw.x);
+        if (h.includes('e')) nr = Math.max(x + minSz, raw.x);
+        if (h.includes('n')) ny = Math.min(bottom - minSz, raw.y);
+        if (h.includes('s')) nb = Math.max(y + minSz, raw.y);
+        if (e.shiftKey && isCorner) {
+          const nw = nr - nx;
+          const nh = nb - ny;
+          if (nw / nh > ratio) {
+            const targetH = nw / ratio;
+            if (h.includes('n')) ny = bottom - targetH;
+            else nb = y + targetH;
+          } else {
+            const targetW = nh * ratio;
+            if (h.includes('w')) nx = right - targetW;
+            else nr = x + targetW;
+          }
+        }
+      }
+      updateImage(drag.id, { x: nx, y: ny, width: nr - nx, height: nb - ny }, false);
+      setCursorWorld(raw);
+      return;
+    }
     if (drag.type === 'text-draw') {
       drag.current = raw;
       setCursorWorld(raw);
@@ -1674,9 +1983,20 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
       return;
     }
     if (drag.type === 'move-group') {
-      const snappedRaw = snapToGrid ? { x: roundToGrid(raw.x, gridSize), y: roundToGrid(raw.y, gridSize) } : raw;
-      const dx = snappedRaw.x - drag.lastWorld.x;
-      const dy = snappedRaw.y - drag.lastWorld.y;
+      let targetX = raw.x;
+      let targetY = raw.y;
+
+      // Shift locks movement strictly horizontal or vertical (especially helpful with Alt+Drag copy!)
+      if (e.shiftKey) {
+        const totalDx = Math.abs(raw.x - drag.startWorld.x);
+        const totalDy = Math.abs(raw.y - drag.startWorld.y);
+        if (totalDx >= totalDy) targetY = drag.startWorld.y;
+        else targetX = drag.startWorld.x;
+      }
+
+      let dx = targetX - drag.lastWorld.x;
+      let dy = targetY - drag.lastWorld.y;
+
       if (dx !== 0 || dy !== 0) {
         if (drag.altCopy) {
           // Alt + Drag copy: duplicate selected object(s) in-place, leaving original behind!
@@ -1688,10 +2008,40 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
           pushHistory();
           drag.historySaved = true;
         }
-        moveSelected(dx, dy, false);
-        drag.lastWorld = snappedRaw;
+
+        // Illustrator-style Smart Guides snapping on move (screen-space tolerance works at any zoom!)
+        if (smartGuides) {
+          const curBox = getSelectionBBox(activeFloor, selection);
+          if (curBox) {
+            const nextBox: BBox = {
+              minX: curBox.minX + dx,
+              maxX: curBox.maxX + dx,
+              minY: curBox.minY + dy,
+              maxY: curBox.maxY + dy,
+            };
+            const sg = findMoveSmartGuides(nextBox, activeFloor, 8 / camera.zoom, selection);
+            if (!e.shiftKey || Math.abs(targetX - drag.startWorld.x) >= Math.abs(targetY - drag.startWorld.y)) {
+              dx += sg.dx;
+              targetX += sg.dx;
+            }
+            if (!e.shiftKey || Math.abs(targetY - drag.startWorld.y) > Math.abs(targetX - drag.startWorld.x)) {
+              dy += sg.dy;
+              targetY += sg.dy;
+            }
+            setSmartGuideLines(sg.guides);
+          } else if (smartGuideLines.length > 0) {
+            setSmartGuideLines([]);
+          }
+        } else if (smartGuideLines.length > 0) {
+          setSmartGuideLines([]);
+        }
+
+        if (dx !== 0 || dy !== 0) {
+          moveSelected(dx, dy, false);
+          drag.lastWorld = { x: targetX, y: targetY };
+        }
       }
-      setCursorWorld(snappedRaw);
+      setCursorWorld({ x: targetX, y: targetY });
       return;
     }
     if (drag.type === 'resize-rect') {
@@ -2134,6 +2484,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
     if (drag.type === 'wall-draw' || drag.type === 'room-draw' || drag.type === 'area-draw' || drag.type === 'measure-draw' || drag.type === 'angle-draw') return;
 
     dragRef.current = { type: 'none' };
+    setSmartGuideLines([]);
     setPreviewTick((t) => t + 1);
   };
 
@@ -2151,11 +2502,45 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
 
   const onDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    const dropWorld = getPointerWorld(e);
+
+    // 1. OS drag-and-drop image files (single or multiple!) straight from Explorer / Finder
+    const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
+    if (files.length > 0) {
+      files.forEach((file, idx) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result);
+          const img = new Image();
+          img.onload = () => {
+            const aspect = img.height / Math.max(1, img.width);
+            const widthCm = 800;
+            const heightCm = Math.round(widthCm * aspect);
+            const offset = idx * 45;
+            addImage({
+              name: file.name.replace(/\.[^.]+$/, '') || `Ảnh ${idx + 1}`,
+              dataUrl,
+              x: Math.round(dropWorld.x - widthCm / 2 + offset),
+              y: Math.round(dropWorld.y - heightCm / 2 + offset),
+              width: widthCm,
+              height: heightCm,
+              opacity: 0.85,
+              locked: false,
+            });
+          };
+          img.src = dataUrl;
+        };
+        reader.readAsDataURL(file);
+      });
+      return;
+    }
+
+    // 2. Furniture catalog item drag & drop
     const rawJson = e.dataTransfer.getData('application/floorplan-item');
     if (!rawJson) return;
     try {
       const item = JSON.parse(rawJson) as FurnitureCatalogItem;
-      const { pt } = computeSnappedPoint(getPointerWorld(e));
+      const { pt } = computeSnappedPoint(dropWorld);
       addFurnitureFromCatalog(item, pt.x, pt.y);
       setTool('select');
     } catch {
@@ -2191,6 +2576,26 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ canvasRefExternal, onOpe
   const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = canvasRefExternal.current!.getBoundingClientRect();
     const raw = screenToWorld(e.clientX - rect.left, e.clientY - rect.top, camera, size.width, size.height);
+
+    // Double-click La Kinh compass to open its floating Properties popup
+    for (let i = activeFloor.compasses.length - 1; i >= 0; i--) {
+      const c = activeFloor.compasses[i];
+      if (!c.hidden && Math.hypot(raw.x - c.x, raw.y - c.y) <= Math.max(c.radius, 28 / camera.zoom)) {
+        selectSingle({ kind: 'compass', id: c.id }, false);
+        setFengShuiPanelOpen(true);
+        return;
+      }
+    }
+
+    // Double-click Cửu Cung grid to open its floating Properties popup
+    for (let i = activeFloor.flyingStars.length - 1; i >= 0; i--) {
+      const fs = activeFloor.flyingStars[i];
+      if (!fs.hidden && hitTestRotatedRect(raw, fs.x, fs.y, fs.width, fs.height, fs.rotation)) {
+        selectSingle({ kind: 'flyingStar', id: fs.id }, false);
+        setFengShuiPanelOpen(true);
+        return;
+      }
+    }
 
     // Double-click existing TextLabel to edit directly inline on canvas!
     for (let i = activeFloor.labels.length - 1; i >= 0; i--) {

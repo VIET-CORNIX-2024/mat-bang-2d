@@ -10,6 +10,7 @@ import {
   FlyingStarGrid,
   FurnitureCatalogItem,
   FurnitureItem,
+  ImageItem,
   MeasureLine,
   MeasureMode,
   Opening,
@@ -29,6 +30,7 @@ import {
   sameSelectionItem,
 } from '../types';
 import { createBlankProject, createSampleProject } from '../data/sampleProject';
+import { getSolarYear, normalizeAngle } from '../data/fengshui';
 import { uid } from '../utils/units';
 import {
   ellipseToPolygon,
@@ -111,6 +113,7 @@ function normalizeProject(raw: any): ProjectData {
     angleMeasures: Array.isArray(f.angleMeasures) ? f.angleMeasures : [],
     areas: Array.isArray(f.areas) ? f.areas : [],
     sections: Array.isArray(f.sections) ? f.sections : [],
+    images: Array.isArray(f.images) ? f.images : [],
     compasses: Array.isArray(f.compasses)
       ? f.compasses
       : idx === 0 && legacyCompass && legacyCompass.visible
@@ -198,6 +201,131 @@ function computeHouseBounds(floor: FloorPlanLayer): { x: number; y: number; widt
   const width = Math.max(120, maxX - minX);
   const height = Math.max(120, maxY - minY);
   return { x: minX + width / 2, y: minY + height / 2, width, height };
+}
+
+/** Cluster separate floor plans (walls within gapCm of each other belong to the same house cluster). */
+function computeWallClusterBounds(
+  walls: Wall[],
+  gapCm = 120
+): { x: number; y: number; width: number; height: number; minX: number; minY: number; maxX: number; maxY: number }[] {
+  if (walls.length === 0) return [];
+  const boxes = walls.map((w) => ({
+    minX: Math.min(w.x1, w.x2) - gapCm,
+    minY: Math.min(w.y1, w.y2) - gapCm,
+    maxX: Math.max(w.x1, w.x2) + gapCm,
+    maxY: Math.max(w.y1, w.y2) + gapCm,
+    rawMinX: Math.min(w.x1, w.x2),
+    rawMinY: Math.min(w.y1, w.y2),
+    rawMaxX: Math.max(w.x1, w.x2),
+    rawMaxY: Math.max(w.y1, w.y2),
+  }));
+  const visited = new Array(walls.length).fill(false);
+  const clusters: { x: number; y: number; width: number; height: number; minX: number; minY: number; maxX: number; maxY: number }[] = [];
+
+  for (let i = 0; i < walls.length; i++) {
+    if (visited[i]) continue;
+    const queue = [i];
+    visited[i] = true;
+    let minX = boxes[i].rawMinX;
+    let minY = boxes[i].rawMinY;
+    let maxX = boxes[i].rawMaxX;
+    let maxY = boxes[i].rawMaxY;
+    while (queue.length > 0) {
+      const idx = queue.pop()!;
+      const b = boxes[idx];
+      minX = Math.min(minX, b.rawMinX);
+      minY = Math.min(minY, b.rawMinY);
+      maxX = Math.max(maxX, b.rawMaxX);
+      maxY = Math.max(maxY, b.rawMaxY);
+      for (let j = 0; j < walls.length; j++) {
+        if (visited[j]) continue;
+        const o = boxes[j];
+        if (b.minX <= o.maxX && b.maxX >= o.minX && b.minY <= o.maxY && b.maxY >= o.minY) {
+          visited[j] = true;
+          queue.push(j);
+        }
+      }
+    }
+    const width = Math.max(120, maxX - minX);
+    const height = Math.max(120, maxY - minY);
+    clusters.push({ x: minX + width / 2, y: minY + height / 2, width, height, minX, minY, maxX, maxY });
+  }
+  return clusters;
+}
+
+/** Smart bounds at (refX, refY): checks containing Section → containing AreaZone → closest house wall cluster. */
+function computeSmartBoundsAt(
+  floor: FloorPlanLayer,
+  refX: number,
+  refY: number
+): { x: number; y: number; width: number; height: number } | null {
+  // 1. Inside a Section?
+  const sections = floor.sections || [];
+  for (let i = sections.length - 1; i >= 0; i--) {
+    const s = sections[i];
+    if (refX >= s.x && refX <= s.x + s.width && refY >= s.y && refY <= s.y + s.height) {
+      return { x: s.x + s.width / 2, y: s.y + s.height / 2, width: s.width, height: s.height };
+    }
+  }
+  // 2. Inside a Room / AreaZone?
+  const areas = floor.areas || [];
+  for (let i = areas.length - 1; i >= 0; i--) {
+    const bb = getAreaZoneBBox(areas[i]);
+    if (bb && refX >= bb.minX && refX <= bb.maxX && refY >= bb.minY && refY <= bb.maxY) {
+      const w = Math.max(60, bb.maxX - bb.minX);
+      const h = Math.max(60, bb.maxY - bb.minY);
+      return { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2, width: w, height: h };
+    }
+  }
+  // 3. Closest house wall cluster
+  const clusters = computeWallClusterBounds(floor.walls);
+  if (clusters.length > 0) {
+    let best = clusters[0];
+    let bestDist = Infinity;
+    for (const c of clusters) {
+      const dx = Math.max(c.minX - refX, 0, refX - c.maxX);
+      const dy = Math.max(c.minY - refY, 0, refY - c.maxY);
+      const d = Math.hypot(dx, dy);
+      if (d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    return { x: best.x, y: best.y, width: best.width, height: best.height };
+  }
+  return computeHouseBounds(floor);
+}
+
+function resolveBoundsForTarget(
+  floor: FloorPlanLayer,
+  target: string,
+  refX: number,
+  refY: number
+): { x: number; y: number; width: number; height: number } | null {
+  if (target === 'auto') return computeSmartBoundsAt(floor, refX, refY);
+  if (target === 'house') {
+    const clusters = computeWallClusterBounds(floor.walls);
+    if (clusters.length === 1) return clusters[0];
+    return computeSmartBoundsAt(floor, refX, refY) || computeHouseBounds(floor);
+  }
+  if (target.startsWith('section:')) {
+    const sid = target.slice(8);
+    const sec = (floor.sections || []).find((s) => s.id === sid);
+    if (sec) return { x: sec.x + sec.width / 2, y: sec.y + sec.height / 2, width: sec.width, height: sec.height };
+  }
+  if (target.startsWith('area:')) {
+    const aid = target.slice(5);
+    const ar = (floor.areas || []).find((a) => a.id === aid);
+    if (ar) {
+      const bb = getAreaZoneBBox(ar);
+      if (bb) {
+        const w = Math.max(60, bb.maxX - bb.minX);
+        const h = Math.max(60, bb.maxY - bb.minY);
+        return { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2, width: w, height: h };
+      }
+    }
+  }
+  return null;
 }
 
 function getGroupIdForItem(floor: FloorPlanLayer, item: SelectionItem): string | undefined {
@@ -402,8 +530,7 @@ interface PlanState {
   selection: Selection;
   keyObject: SelectionItem | null;
   camera: Camera;
-  gridSize: number;
-  snapToGrid: boolean;
+  smartGuides: boolean;
   snapToPoints: boolean;
   osnapModes: OsnapConfig;
   orthoMode: boolean;
@@ -416,6 +543,8 @@ interface PlanState {
   setThemeMode: (mode: ThemeMode) => void;
   furnitureStyle: FurnitureRenderStyle;
   setFurnitureStyle: (style: FurnitureRenderStyle) => void;
+  fengShuiPanelOpen: boolean;
+  setFengShuiPanelOpen: (open: boolean) => void;
   renderStyle: PlanRenderStyle;
   setRenderStyle: (style: PlanRenderStyle) => void;
   defaultOpeningType: OpeningType;
@@ -436,8 +565,7 @@ interface PlanState {
   toggleSelection: (item: SelectionItem) => void;
   selectAll: () => void;
   setCamera: (cam: Partial<Camera>) => void;
-  setGridSize: (size: number) => void;
-  toggleSnapToGrid: () => void;
+  toggleSmartGuides: () => void;
   toggleSnapToPoints: () => void;
   toggleOsnapMode: (mode: OsnapMode) => void;
   toggleOrthoMode: () => void;
@@ -507,6 +635,9 @@ interface PlanState {
   deleteSection: (id: string) => void;
   moveSectionWithContents: (id: string, dx: number, dy: number, recordHistory?: boolean) => void;
   resizeSectionToFit: (id: string, marginCm?: number) => void;
+  addImage: (img: Omit<ImageItem, 'id'>) => string;
+  updateImage: (id: string, patch: Partial<ImageItem>, recordHistory?: boolean) => void;
+  deleteImage: (id: string) => void;
 
   // Multiple La Kinh Compasses
   addCompass: () => CompassItem;
@@ -517,7 +648,11 @@ interface PlanState {
   addFlyingStar: (fitToHouse?: boolean) => FlyingStarGrid;
   updateFlyingStar: (id: string, patch: Partial<FlyingStarGrid>, recordHistory?: boolean) => void;
   fitFlyingStarToHouse: (id: string) => void;
+  fitFlyingStarToTarget: (id: string, target: string) => void;
+  anchorCompassToTarget: (id: string, target: string) => void;
   deleteFlyingStar: (id: string) => void;
+  syncCompassToFlyingStars: (compassId: string) => void;
+  syncFlyingStarToCompasses: (fsId: string) => void;
 
   // Grouping, Align, Pathfinder & Multi-selection actions
   groupSelected: () => void;
@@ -528,6 +663,7 @@ interface PlanState {
   updateSelectedWallsStyle: (patch: Partial<Pick<Wall, 'fillStyle' | 'color' | 'thickness'>>) => void;
   updateSelectedAreasStyle: (patch: Partial<Pick<AreaZone, 'color' | 'opacity'>>, recordHistory?: boolean) => void;
   applyFillToSelected: (patch: { color?: string; opacity?: number }, recordHistory?: boolean) => void;
+  applyAppearanceToSelected: (patch: { opacity?: number; hidden?: boolean }, recordHistory?: boolean) => void;
   updateAllWallsStyle: (patch: Partial<Pick<Wall, 'fillStyle' | 'color' | 'thickness'>>) => void;
   uniteSelectedWallsAction: () => void;
   uniteAllCollinearWalls: () => void;
@@ -558,8 +694,7 @@ export const usePlanStore = create<PlanState>((set, get) => ({
   selection: [],
   keyObject: null,
   camera: { x: 250, y: 600, zoom: 0.62 },
-  gridSize: 10,
-  snapToGrid: true,
+  smartGuides: true,
   snapToPoints: true,
   osnapModes: {
     endpoint: true,
@@ -587,6 +722,8 @@ export const usePlanStore = create<PlanState>((set, get) => ({
     set({ themeMode: mode });
   },
   furnitureStyle: loadInitialFurnitureStyle(),
+  fengShuiPanelOpen: false,
+  setFengShuiPanelOpen: (open) => set({ fengShuiPanelOpen: open }),
   setFurnitureStyle: (style) => {
     try {
       localStorage.setItem('floorplan_furniture_style', style);
@@ -685,8 +822,7 @@ export const usePlanStore = create<PlanState>((set, get) => ({
     }),
 
   setCamera: (cam) => set((s) => ({ camera: { ...s.camera, ...cam } })),
-  setGridSize: (gridSize) => set({ gridSize }),
-  toggleSnapToGrid: () => set((s) => ({ snapToGrid: !s.snapToGrid })),
+  toggleSmartGuides: () => set((s) => ({ smartGuides: !s.smartGuides })),
   toggleSnapToPoints: () => set((s) => ({ snapToPoints: !s.snapToPoints })),
   toggleOsnapMode: (mode) =>
     set((s) => ({ osnapModes: { ...s.osnapModes, [mode]: !s.osnapModes[mode] } })),
@@ -895,13 +1031,44 @@ export const usePlanStore = create<PlanState>((set, get) => ({
         { id: uid('w'), x1: maxX, y1: maxY, x2: minX, y2: maxY, thickness, fillStyle, color },
         { id: uid('w'), x1: minX, y1: maxY, x2: minX, y2: minY, thickness, fillStyle, color },
       ];
-      const project = updateActiveFloor(s.project, (f) => ({ ...f, walls: [...f.walls, ...newWalls] }));
+      const palette = ['#60a5fa', '#f59e0b', '#34d399', '#a78bfa', '#f87171', '#22d3ee'];
+      const project = updateActiveFloor(s.project, (f) => {
+        const existingAreas = f.areas || [];
+        const count = existingAreas.length + 1;
+        const area: AreaZone = {
+          id: uid('area'),
+          name: `Phòng ${count}`,
+          shape: 'rect',
+          color: palette[(count - 1) % palette.length],
+          opacity: 0.24,
+          points: [
+            { x: minX, y: minY },
+            { x: maxX, y: minY },
+            { x: maxX, y: maxY },
+            { x: minX, y: maxY },
+          ],
+          cx: (minX + maxX) / 2,
+          cy: (minY + maxY) / 2,
+          rx: (maxX - minX) / 2,
+          ry: (maxY - minY) / 2,
+        };
+        return {
+          ...f,
+          walls: [...f.walls, ...newWalls],
+          areas: [...existingAreas, area],
+        };
+      });
+      const activeFloor = project.floors.find((fl) => fl.id === project.activeFloorId);
+      const addedArea = activeFloor?.areas?.[activeFloor.areas.length - 1];
       saveToStorage(project);
       return {
         past: [...s.past.slice(-(MAX_HISTORY - 1)), s.project],
         future: [],
         project,
-        selection: newWalls.map((w) => ({ kind: 'wall' as const, id: w.id })),
+        selection: [
+          ...(addedArea ? [{ kind: 'area' as const, id: addedArea.id }] : []),
+          ...newWalls.map((w) => ({ kind: 'wall' as const, id: w.id })),
+        ],
       };
     }),
 
@@ -1444,6 +1611,55 @@ export const usePlanStore = create<PlanState>((set, get) => ({
       };
     }),
 
+  addImage: (img) => {
+    const id = uid('img');
+    set((s) => {
+      const item: ImageItem = { ...img, id };
+      const project = updateActiveFloor(s.project, (fl) => ({
+        ...fl,
+        images: [...(fl.images || []), item],
+      }));
+      saveToStorage(project);
+      return {
+        past: [...s.past.slice(-(MAX_HISTORY - 1)), s.project],
+        future: [],
+        project,
+        selection: [{ kind: 'image', id }],
+        tool: 'select',
+      };
+    });
+    return id;
+  },
+
+  updateImage: (id, patch, recordHistory = false) =>
+    set((s) => {
+      const project = updateActiveFloor(s.project, (fl) => ({
+        ...fl,
+        images: (fl.images || []).map((im) => (im.id === id ? { ...im, ...patch } : im)),
+      }));
+      saveToStorage(project);
+      return {
+        past: recordHistory ? [...s.past.slice(-(MAX_HISTORY - 1)), s.project] : s.past,
+        future: recordHistory ? [] : s.future,
+        project,
+      };
+    }),
+
+  deleteImage: (id) =>
+    set((s) => {
+      const project = updateActiveFloor(s.project, (fl) => ({
+        ...fl,
+        images: (fl.images || []).filter((im) => im.id !== id),
+      }));
+      saveToStorage(project);
+      return {
+        past: [...s.past.slice(-(MAX_HISTORY - 1)), s.project],
+        future: [],
+        project,
+        selection: s.selection.filter((x) => !(x.kind === 'image' && x.id === id)),
+      };
+    }),
+
   moveSectionWithContents: (id, dx, dy, recordHistory = false) =>
     set((s) => {
       const floor = s.project.floors.find((f) => f.id === s.project.activeFloorId);
@@ -1588,16 +1804,19 @@ export const usePlanStore = create<PlanState>((set, get) => ({
     const count = (floor?.compasses.length || 0) + 1;
     const item: CompassItem = {
       id: uid('c'),
-      name: count === 1 ? 'La Kinh chính' : `La Kinh ${count}`,
+      name: count === 1 ? 'La Kinh' : `La Kinh ${count}`,
       x: Math.round(camera.x),
       y: Math.round(camera.y),
       radius: 300,
       rotation: 0,
-      opacity: 0.72,
+      opacity: 0.78,
+      preset: '24-son',
       show24Mountains: true,
       showBagua: true,
       showDegrees: true,
       showRays: true,
+      showAnnualSha: false,
+      solarYear: getSolarYear(),
       locked: false,
     };
     set((s) => {
@@ -1646,22 +1865,28 @@ export const usePlanStore = create<PlanState>((set, get) => ({
     }),
 
   // Multiple Cửu Cung Phi Tinh Grids
-  addFlyingStar: (fitToHouse = true) => {
+  addFlyingStar: (fitToHouse = false) => {
     const { camera, project } = get();
     const floor = project.floors.find((f) => f.id === project.activeFloorId);
-    const bounds = floor && fitToHouse ? computeHouseBounds(floor) : null;
+    const bounds = floor && fitToHouse ? computeSmartBoundsAt(floor, camera.x, camera.y) : null;
     const count = (floor?.flyingStars.length || 0) + 1;
     const item: FlyingStarGrid = {
       id: uid('fs'),
-      name: count === 1 ? 'Cửu Cung Phi Tinh' : `Cửu Cung ${count}`,
+      name: count === 1 ? 'Cửu Cung' : `Cửu Cung ${count}`,
       x: bounds ? Math.round(bounds.x) : Math.round(camera.x),
       y: bounds ? Math.round(bounds.y) : Math.round(camera.y),
-      width: bounds ? Math.round(bounds.width) : 500,
-      height: bounds ? Math.round(bounds.height) : 900,
+      width: bounds ? Math.round(bounds.width) : 600,
+      height: bounds ? Math.round(bounds.height) : 600,
       rotation: 0,
-      opacity: 0.85,
+      opacity: 0.9,
       period: 9, // Vận 9 (2024-2043)
       facingDegree: 180, // Hướng Nam mặc định
+      displayMode: 'grid-9',
+      frontSide: 'bottom',
+      showStars: true,
+      showAnnualStars: false,
+      showAnnualSha: false,
+      solarYear: getSolarYear(),
       locked: false,
     };
     set((s) => {
@@ -1697,8 +1922,9 @@ export const usePlanStore = create<PlanState>((set, get) => ({
   fitFlyingStarToHouse: (id) =>
     set((s) => {
       const floor = s.project.floors.find((f) => f.id === s.project.activeFloorId);
-      if (!floor) return s;
-      const bounds = computeHouseBounds(floor);
+      const curFs = floor?.flyingStars.find((x) => x.id === id);
+      if (!floor || !curFs) return s;
+      const bounds = computeSmartBoundsAt(floor, curFs.x, curFs.y);
       if (!bounds) return s;
       const project = updateActiveFloor(s.project, (fl) => ({
         ...fl,
@@ -1719,6 +1945,49 @@ export const usePlanStore = create<PlanState>((set, get) => ({
       return { past: [...s.past.slice(-(MAX_HISTORY - 1)), s.project], future: [], project };
     }),
 
+  fitFlyingStarToTarget: (id, target) =>
+    set((s) => {
+      const floor = s.project.floors.find((f) => f.id === s.project.activeFloorId);
+      const curFs = floor?.flyingStars.find((x) => x.id === id);
+      if (!floor || !curFs) return s;
+      const bounds = resolveBoundsForTarget(floor, target, curFs.x, curFs.y);
+      if (!bounds) return s;
+      const project = updateActiveFloor(s.project, (fl) => ({
+        ...fl,
+        flyingStars: fl.flyingStars.map((fs) =>
+          fs.id === id
+            ? {
+                ...fs,
+                x: Math.round(bounds.x),
+                y: Math.round(bounds.y),
+                width: Math.round(bounds.width),
+                height: Math.round(bounds.height),
+                rotation: 0,
+              }
+            : fs
+        ),
+      }));
+      saveToStorage(project);
+      return { past: [...s.past.slice(-(MAX_HISTORY - 1)), s.project], future: [], project };
+    }),
+
+  anchorCompassToTarget: (id, target) =>
+    set((s) => {
+      const floor = s.project.floors.find((f) => f.id === s.project.activeFloorId);
+      const curC = floor?.compasses.find((x) => x.id === id);
+      if (!floor || !curC) return s;
+      const bounds = resolveBoundsForTarget(floor, target, curC.x, curC.y);
+      if (!bounds) return s;
+      const project = updateActiveFloor(s.project, (fl) => ({
+        ...fl,
+        compasses: fl.compasses.map((c) =>
+          c.id === id ? { ...c, x: Math.round(bounds.x), y: Math.round(bounds.y) } : c
+        ),
+      }));
+      saveToStorage(project);
+      return { past: [...s.past.slice(-(MAX_HISTORY - 1)), s.project], future: [], project };
+    }),
+
   deleteFlyingStar: (id) =>
     set((s) => {
       const project = updateActiveFloor(s.project, (fl) => ({
@@ -1732,6 +2001,62 @@ export const usePlanStore = create<PlanState>((set, get) => ({
         project,
         selection: s.selection.filter((x) => !(x.kind === 'flyingStar' && x.id === id)),
       };
+    }),
+
+  syncCompassToFlyingStars: (compassId) =>
+    set((s) => {
+      const floor = s.project.floors.find((f) => f.id === s.project.activeFloorId);
+      const compass = floor?.compasses.find((c) => c.id === compassId);
+      if (!compass || !floor) return s;
+      const heading = normalizeAngle(-compass.rotation);
+      const rotation = normalizeAngle(-heading);
+      const year = compass.solarYear ?? getSolarYear();
+      const project = updateActiveFloor(s.project, (fl) => ({
+        ...fl,
+        compasses: fl.compasses.map((c) => ({
+          ...c,
+          rotation,
+          solarYear: year,
+        })),
+        flyingStars: fl.flyingStars.map((fs) => ({
+          ...fs,
+          facingDegree: heading,
+          solarYear: year,
+        })),
+      }));
+      saveToStorage(project);
+      return { past: [...s.past.slice(-(MAX_HISTORY - 1)), s.project], future: [], project };
+    }),
+
+  syncFlyingStarToCompasses: (fsId) =>
+    set((s) => {
+      const floor = s.project.floors.find((f) => f.id === s.project.activeFloorId);
+      const fs = floor?.flyingStars.find((x) => x.id === fsId);
+      if (!fs || !floor) return s;
+      const heading = normalizeAngle(fs.facingDegree);
+      const rotation = normalizeAngle(-heading);
+      const year = fs.solarYear ?? getSolarYear();
+      const project = updateActiveFloor(s.project, (fl) => ({
+        ...fl,
+        compasses: fl.compasses.map((c) => ({
+          ...c,
+          rotation,
+          solarYear: year,
+        })),
+        flyingStars: fl.flyingStars.map((x) => ({
+          ...x,
+          facingDegree: heading,
+          period: fs.period,
+          solarYear: year,
+          displayMode: fs.displayMode ?? 'grid-9',
+          showStars: fs.showStars !== false,
+          showAnnualStars: Boolean(fs.showAnnualStars),
+          showAnnualSha: Boolean(fs.showAnnualSha),
+          opacity: fs.opacity,
+        })),
+      }));
+      saveToStorage(project);
+      return { past: [...s.past.slice(-(MAX_HISTORY - 1)), s.project], future: [], project };
     }),
 
   // Grouping
@@ -2112,6 +2437,69 @@ export const usePlanStore = create<PlanState>((set, get) => ({
       };
     }),
 
+  applyAppearanceToSelected: (patch, recordHistory = true) =>
+    set((s) => {
+      if (s.selection.length === 0) return s;
+      const idsByKind = (k: SelectionItem['kind']) =>
+        new Set(s.selection.filter((x) => x.kind === k).map((x) => x.id));
+      const wallIds = idsByKind('wall');
+      const openingIds = idsByKind('opening');
+      const furnIds = idsByKind('furniture');
+      const labelIds = idsByKind('label');
+      const measIds = idsByKind('measure');
+      const angIds = idsByKind('angleMeasure');
+      const areaIds = idsByKind('area');
+      const secIds = idsByKind('section');
+      const imgIds = idsByKind('image');
+      const compIds = idsByKind('compass');
+      const fsIds = idsByKind('flyingStar');
+
+      const applyPatch = <T extends { opacity?: number; hidden?: boolean }>(item: T): T => ({
+        ...item,
+        ...(patch.opacity !== undefined ? { opacity: patch.opacity } : {}),
+        ...(patch.hidden !== undefined ? { hidden: patch.hidden } : {}),
+      });
+
+      const project = updateActiveFloor(s.project, (fl) => ({
+        ...fl,
+        walls: wallIds.size ? fl.walls.map((w) => (wallIds.has(w.id) ? applyPatch(w) : w)) : fl.walls,
+        openings: openingIds.size
+          ? fl.openings.map((o) => (openingIds.has(o.id) ? applyPatch(o) : o))
+          : fl.openings,
+        furniture: furnIds.size
+          ? fl.furniture.map((f) => (furnIds.has(f.id) ? applyPatch(f) : f))
+          : fl.furniture,
+        labels: labelIds.size ? fl.labels.map((l) => (labelIds.has(l.id) ? applyPatch(l) : l)) : fl.labels,
+        measures: measIds.size
+          ? fl.measures.map((m) => (measIds.has(m.id) ? applyPatch(m) : m))
+          : fl.measures,
+        angleMeasures: angIds.size
+          ? (fl.angleMeasures || []).map((a) => (angIds.has(a.id) ? applyPatch(a) : a))
+          : fl.angleMeasures,
+        areas: areaIds.size
+          ? (fl.areas || []).map((ar) => (areaIds.has(ar.id) ? applyPatch(ar) : ar))
+          : fl.areas,
+        sections: secIds.size
+          ? (fl.sections || []).map((sec) => (secIds.has(sec.id) ? applyPatch(sec) : sec))
+          : fl.sections,
+        images: imgIds.size
+          ? (fl.images || []).map((im) => (imgIds.has(im.id) ? applyPatch(im) : im))
+          : fl.images,
+        compasses: compIds.size
+          ? fl.compasses.map((c) => (compIds.has(c.id) ? applyPatch(c) : c))
+          : fl.compasses,
+        flyingStars: fsIds.size
+          ? fl.flyingStars.map((fs) => (fsIds.has(fs.id) ? applyPatch(fs) : fs))
+          : fl.flyingStars,
+      }));
+      saveToStorage(project);
+      return {
+        project,
+        past: recordHistory ? [...s.past.slice(-(MAX_HISTORY - 1)), s.project] : s.past,
+        future: recordHistory ? [] : s.future,
+      };
+    }),
+
   applyFillToSelected: (patch, recordHistory = true) =>
     set((s) => {
       if (s.selection.length === 0) return s;
@@ -2289,6 +2677,7 @@ export const usePlanStore = create<PlanState>((set, get) => ({
       const angleIds = new Set(s.selection.filter((x) => x.kind === 'angleMeasure').map((x) => x.id));
       const areaIds = new Set(s.selection.filter((x) => x.kind === 'area').map((x) => x.id));
       const sectionIds = new Set(s.selection.filter((x) => x.kind === 'section').map((x) => x.id));
+      const imageIds = new Set(s.selection.filter((x) => x.kind === 'image').map((x) => x.id));
       const compassIds = new Set(s.selection.filter((x) => x.kind === 'compass').map((x) => x.id));
       const fsIds = new Set(s.selection.filter((x) => x.kind === 'flyingStar').map((x) => x.id));
 
@@ -2296,6 +2685,9 @@ export const usePlanStore = create<PlanState>((set, get) => ({
         ...fl,
         sections: (fl.sections || []).map((sec) =>
           sectionIds.has(sec.id) ? { ...sec, x: sec.x + dx, y: sec.y + dy } : sec
+        ),
+        images: (fl.images || []).map((im) =>
+          imageIds.has(im.id) && !im.locked ? { ...im, x: im.x + dx, y: im.y + dy } : im
         ),
         walls: fl.walls.map((w) =>
           wallIds.has(w.id)
@@ -2398,6 +2790,7 @@ export const usePlanStore = create<PlanState>((set, get) => ({
       angleMeasure: 'angleMeasures',
       area: 'areas',
       section: 'sections',
+      image: 'images',
       compass: 'compasses',
       flyingStar: 'flyingStars',
     };
@@ -2440,6 +2833,7 @@ export const usePlanStore = create<PlanState>((set, get) => ({
       angleMeasure: 'angleMeasures',
       area: 'areas',
       section: 'sections',
+      image: 'images',
       compass: 'compasses',
       flyingStar: 'flyingStars',
     };
@@ -2534,12 +2928,14 @@ export const usePlanStore = create<PlanState>((set, get) => ({
       const angleIds = new Set(s.selection.filter((x) => x.kind === 'angleMeasure').map((x) => x.id));
       const areaIds = new Set(s.selection.filter((x) => x.kind === 'area').map((x) => x.id));
       const sectionIds = new Set(s.selection.filter((x) => x.kind === 'section').map((x) => x.id));
+      const imageIds = new Set(s.selection.filter((x) => x.kind === 'image').map((x) => x.id));
       const compassIds = new Set(s.selection.filter((x) => x.kind === 'compass').map((x) => x.id));
       const fsIds = new Set(s.selection.filter((x) => x.kind === 'flyingStar').map((x) => x.id));
 
       const project = updateActiveFloor(s.project, (fl) => ({
         ...fl,
         sections: (fl.sections || []).filter((sec) => !sectionIds.has(sec.id)),
+        images: (fl.images || []).filter((im) => !imageIds.has(im.id)),
         walls: fl.walls.filter((w) => !wallIds.has(w.id)),
         openings: fl.openings.filter((o) => !openingIds.has(o.id) && !wallIds.has(o.wallId)),
         furniture: fl.furniture.filter((f) => !furnitureIds.has(f.id)),

@@ -4,6 +4,7 @@ import { LeftSidebar } from './components/LeftSidebar';
 import { CanvasView } from './components/CanvasView';
 import { RightInspector } from './components/RightInspector';
 import { FloatingToolbar } from './components/FloatingToolbar';
+import { FengShuiPropsPopup } from './components/FengShuiPropsPopup';
 import { usePlanStore } from './store/usePlanStore';
 
 type MobileSheet = 'none' | 'tools' | 'catalog' | 'inspector';
@@ -95,6 +96,7 @@ export default function App() {
             onOpenInspector={() => setSheet('inspector')}
           />
           <FloatingToolbar />
+          <FengShuiPropsPopup />
         </div>
 
         {/* Desktop Resizable Right Inspector */}
